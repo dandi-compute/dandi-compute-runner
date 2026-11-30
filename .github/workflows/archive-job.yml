@@ -27,7 +27,7 @@ on:
           - aind+ephys
           - lfp
       job_ids:
-        description: "Job IDs of the capsules to archive, separated by commas, with or without the `job-` prefix (e.g. `2611070700cd,2610112809e9`). Only used when `status` and `pipeline` are both `all`."
+        description: "Job IDs of the capsules to archive, separated by commas, with or without the `job-` prefix (e.g. `2611070700cd,2610112809e9`). A pasted `dandicompute archive add --job <ids>` retry command also works. Only used when `status` and `pipeline` are both `all`."
         required: false
         type: string
 
@@ -66,10 +66,30 @@ jobs:
           JOB_IDS: ${{ inputs.job_ids }}
         run: |
           if [ "$STATUS" = "all" ] && [ "$PIPELINE" = "all" ]; then
+            # Also accept the retry command `dandicompute archive add` prints for the capsules it failed
+            # to move, pasted whole: drop its backticks and everything before the IDs after `--job`.
+            JOB_IDS=$(printf '%s' "$JOB_IDS" | tr -d '`' | sed -E 's/^[[:space:]]*(dandicompute[[:space:]]+archive[[:space:]]+add[[:space:]]+)?(--job([[:space:]]+|=))?//; s/[[:space:]]+$//')
             if [ -z "$JOB_IDS" ]; then
               echo "::error::Provide \`job_ids\`, or choose a \`status\` and/or \`pipeline\` to archive."
               exit 1
             fi
+            # Check each ID here, so a stray word or option fails with a clear message rather than as an
+            # unknown job ID inside `dandicompute`, which rejects the whole list for one bad entry.
+            INVALID=()
+            IFS=',' read -ra ENTRIES <<< "$JOB_IDS"
+            for ENTRY in "${ENTRIES[@]}"; do
+              ENTRY="${ENTRY#"${ENTRY%%[![:space:]]*}"}"
+              ENTRY="${ENTRY%"${ENTRY##*[![:space:]]}"}"
+              if [ -n "$ENTRY" ] && ! [[ "$ENTRY" =~ ^(job-)?[0-9]{6}[0-9a-f]{6}(-[0-9]+)?$ ]]; then
+                INVALID+=("$ENTRY")
+              fi
+            done
+            if [ ${#INVALID[@]} -gt 0 ]; then
+              printf -v LISTED '`%s`, ' "${INVALID[@]}"
+              echo "::error::\`job_ids\` must hold only job IDs separated by commas (e.g. \`2611070700cd,job-2610112809e9-2\`), but these are not job IDs: ${LISTED%, }."
+              exit 1
+            fi
+            echo "Archiving job IDs: $JOB_IDS"
             ARGS=(--job "$JOB_IDS")
           else
             if [ -n "$JOB_IDS" ]; then
