@@ -3,11 +3,16 @@
 # publish_checksum_mismatches.sh - keep the ledger of checksum mismatches of the S3 backup on the
 # checksum-mismatches branch of the global logs repository.
 #
-# Usage: publish_checksum_mismatches.sh [not-in-bucket]
+# Usage: publish_checksum_mismatches.sh [not-in-bucket|blob-copy-repeats]
 #
 # With `not-in-bucket`, it publishes instead the record of mirrored blobs no longer in the bucket,
 # which the same job keeps (each is deleted from the mirror 183 days after it was first found
 # missing), to not-in-bucket.tsv on the not-in-bucket branch, the same way.
+#
+# With `blob-copy-repeats`, it publishes every copy the blob backup made of a blob it had copied
+# before, with the copy before it and why it was copied again, or `unexplained`, to
+# blob-copy-repeats.tsv on the blob-copy-repeats branch. launcher/blob_copies.py keeps those beside
+# its ledger of every blob copy, which, at about 120 bytes a copy, stays on the cluster.
 #
 # The DANDI-Verify-Checksums job (see launcher/backup.sh), and any `s3backup dandi verify-checksums`
 # run by hand, appends to LEDGER every mirrored blob found not to match the bucket and what became
@@ -37,7 +42,13 @@ case "${1:-}" in
         FILE=not-in-bucket.tsv
         DESCRIPTION="blobs not in the bucket"
         ;;
-    *) echo "Unknown record '$1'; the only one besides the default is 'not-in-bucket'." >&2; exit 2 ;;
+    blob-copy-repeats)
+        LEDGER=/orcd/data/dandi/001/backup/blob_copy_repeats.tsv
+        BRANCH=blob-copy-repeats
+        FILE=blob-copy-repeats.tsv
+        DESCRIPTION="blobs copied again"
+        ;;
+    *) echo "Unknown record '$1'; the others besides the default are 'not-in-bucket' and 'blob-copy-repeats'." >&2; exit 2 ;;
 esac
 PUBLISHED="$LOG_REPOSITORY/untracked/$BRANCH.published"
 # This script's own worktree of the shared checkout, and its own lock, so it never waits on the

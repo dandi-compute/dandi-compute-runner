@@ -14,8 +14,9 @@
 #
 # Each job writes its output to LOG_DIRECTORY, one file per job or array task named after the job
 # and its ID, so the Check backup workflow can show why a task failed. Logs older than
-# LOG_RETENTION_DAYS are deleted at the next submission. The job names given here are the ones that
-# workflow looks for, whatever the scripts themselves set.
+# LOG_RETENTION_DAYS are deleted at the next submission, once the blobs the blob backup's logs say it
+# copied are in the ledger of blob copies (launcher/blob_copies.py). The job names given here are the
+# ones that workflow looks for, whatever the scripts themselves set.
 #
 # Nothing is submitted while a job of the same name is still pending or running (see the end).
 #
@@ -80,6 +81,19 @@ if ! mkdir -p "$LOG_DIRECTORY"; then
     echo "Could not create $LOG_DIRECTORY, so $JOB_NAME was not submitted." >&2
     exit 1
 fi
+# Before any log is deleted, the blobs the blob backup tasks copied go into the ledger of blob copies,
+# which is never pruned (launcher/blob_copies.py), so a blob copied twice is caught however far apart.
+# Its first run reads every log still there. A failure is reported here and does not stop the
+# submission; whatever it did not read is read at the next one, as long as the log is still there.
+LAUNCHER="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+python=$(command -v python3)
+for candidate in /orcd/data/dandi/001/environments/name-datalad_env/bin/python \
+    /orcd/data/dandi/001/environments/name-s3+backup_env/bin/python; do
+    [ -x "$candidate" ] && { python="$candidate"; break; }
+done
+if [ -z "$python" ] || ! "$python" "$LAUNCHER/blob_copies.py" ingest --log-directory "$LOG_DIRECTORY"; then
+    echo "Could not add the blob backup's copies to the ledger of blob copies (no Python, or it failed above)." >&2
+fi
 deleted=$(find "$LOG_DIRECTORY" -maxdepth 1 -type f -name '*.log' -mtime +"$LOG_RETENTION_DAYS" -delete -print | wc -l)
 echo "Deleted $deleted backup logs older than $LOG_RETENTION_DAYS days from $LOG_DIRECTORY."
 
@@ -96,7 +110,7 @@ echo "Deleted $deleted backup logs older than $LOG_RETENTION_DAYS days from $LOG
 # --error as well as --output, since a script's own #SBATCH --error would otherwise still send
 # its stderr, where its errors go, somewhere else.
 flock -n "$LOCK_DIRECTORY/$LOCK" \
-    "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/guarded-submit" -n 0 -N "$JOB_NAME" -- \
+    "$LAUNCHER/guarded-submit" -n 0 -N "$JOB_NAME" -- \
     sbatch --job-name="$JOB_NAME" --output="$LOG_DIRECTORY/$LOG_NAME" --error="$LOG_DIRECTORY/$LOG_NAME" \
     "$SCRIPT_DIRECTORY/$SCRIPT"
 status=$?
