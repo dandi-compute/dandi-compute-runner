@@ -32,7 +32,7 @@ LAUNCHER="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 # monitor_history.py needs only a Python 3; these are tried before the one on PATH.
 PYTHONS=(
     /orcd/data/dandi/001/environments/name-datalad_env/bin/python
-    /orcd/data/dandi/001/environments/name-s3+backup_env/bin/python
+    /orcd/data/dandi/001/environments/name-dandi+compute_env/bin/python
 )
 
 if [ -z "${DANDI_COMPUTE_RECORDED:-}" ]; then

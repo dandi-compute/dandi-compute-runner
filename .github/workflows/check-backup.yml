@@ -1,7 +1,7 @@
 name: Check backup
 
 # Every job capsule reads its input from the cluster's mirror of the DANDI S3 bucket, which the
-# backup jobs of simple-s3-backup keep up to date (see launcher/backup.sh). Nothing else watches
+# backup jobs of dandi-compute-core (`dandicompute backup`) keep up to date (see launcher/backup.sh). Nothing else watches
 # them: from June to November 2026 every task of the nightly blob backup failed within a second,
 # no blob uploaded in that time reached the mirror, and the capsules for those blobs failed on a
 # missing input. This checks the backup from two sides and emails when either finds a problem.
@@ -12,23 +12,26 @@ name: Check backup
 #     deletes that copy, for the next blob backup to copy afresh, and exits 3. Such a task is told
 #     apart from other failures by that exit code, and each blob it deleted is read from the
 #     `[MISMATCH DELETED]` lines of its log. DANDI-Verify-Blobs fails when a blob head has
-#     directories on a partition simple-s3-backup's partitions.json does not assign it to, or none
+#     directories on a partition the backup's partitions.json does not assign it to, or none
 #     on the one it does; its log then has [MISPLACED] or [MISSING] lines, which tell such a
 #     failure apart from one of the check itself, since both exit 1. It deletes nothing: the blob
-#     backup fills a missing head, and the Cleanup misplaced blobs workflow (s3backup dandi
+#     backup fills a missing head, and the Cleanup misplaced blobs workflow (dandicompute backup
 #     cleanup-misplaced-blobs) deletes the copies left elsewhere.
 #   - Check mirror growth counts the blobs the blob backup copied in the last GROWTH_DAYS days, from
 #     the "cp s3://dandiarchive/blobs/..." line s5cmd writes to a DANDI-Backup-Blobs task's log for
-#     each blob it copies (simple-s3-backup#57 sends it there). It fails when none was copied while
+#     each blob it copies. It fails when none was copied while
 #     the bucket gained blobs, which catches a backup that stops copying without any task failing.
 #     How many the bucket gained, Read bucket growth takes from the history of
 #     https://github.com/dandi/backup-status, which the dashboard job updates every morning; the
-#     dashboard no longer counts the mirror's blobs. A blob copied by more than one day's backup
-#     gives a warning: a copy deleted every day, as verify-checksums deletes one that it finds not
-#     to match the bucket, would be copied every day.
-#   - Check deletions reads the record of mirrored blobs no longer in the bucket, as published to
-#     the not-in-bucket branch of the global logs. It fails when a blob is still waiting more than
-#     OVERDUE_DAYS past the day the checksum job should have deleted it from the mirror, which
+#     dashboard no longer counts the mirror's blobs. It then reports from the ledger of every blob
+#     copy, which the blob backup keeps for good (`dandicompute backup copies report`): how many blobs
+#     were copied ever and in the window, and how many more than once. A blob is copied only when the
+#     mirror has no copy of its size, so once, unless verify-checksums deleted its copy for not
+#     matching the bucket, the copy was deleted as no longer in the bucket, or the blob's size
+#     changed. A copy made again in the window for none of those reasons fails the check.
+#   - Check deletions reads the record of mirrored blobs no longer in the bucket on the cluster
+#     (`dandicompute backup pending-deletions --overdue`). It fails when a blob is still waiting more
+#     than OVERDUE_DAYS past the day the checksum job should have deleted it from the mirror, which
 #     catches deletions that stop happening.
 #
 # When the only problem is checksum mismatches, the email is a short one naming the blobs; otherwise
@@ -95,14 +98,14 @@ jobs:
       WINDOW_HOURS: 24
       # How long an earlier job may still be pending or running before a day without a submission of
       # its own is an error: launcher/backup.sh submits none while one is. The blob array runs for up
-      # to 48 hours (simple-s3-backup's backup_blobs_batch_deployment.sh), and may wait a day in the
+      # to 48 hours (the backup's backup_blobs_batch_deployment.sh), and may wait a day in the
       # queue, as the one of 2026-11-16 waited for a maintenance reservation.
       STILL_RUNNING_HOURS: 72
       # How many failed tasks of a job have the end of their log shown, and how much of it.
       LOGS_SHOWN: 2
       LOG_LINES: 20
       # A task of this job exits with this code (as sacct writes it) when it deleted mirrored blobs
-      # that do not match the bucket and had no other problem (see simple-s3-backup's verify-checksums).
+      # that do not match the bucket and had no other problem (see `dandicompute backup verify-checksums`).
       CHECKSUM_JOB: DANDI-Verify-Checksums
       CHECKSUM_MISMATCH_EXIT: "3:0"
       # How many deleted blobs are named.
@@ -243,10 +246,10 @@ jobs:
                 done < <(awk -F'|' '{ print $1 }' <<< "$failures")
                 if [ "$placement_problem" -eq 1 ]; then
                   {
-                    echo "  A blob head is on a partition that simple-s3-backup's partitions.json does not assign it to,"
+                    echo "  A blob head is on a partition that the backup's partitions.json does not assign it to,"
                     echo "  or missing from the one it does (the [MISPLACED] and [MISSING] lines of the log name which)."
                     echo "  Nothing was deleted. The blob backup fills a missing head. The Cleanup misplaced blobs"
-                    echo "  workflow (s3backup dandi cleanup-misplaced-blobs) lists the copies left elsewhere in a dry"
+                    echo "  workflow (dandicompute backup cleanup-misplaced-blobs) lists the copies left elsewhere in a dry"
                     echo "  run, and with apply checked deletes those the assigned partition holds completely:"
                     echo "  https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/cleanup-misplaced-blobs.yml"
                   } >> "$report"
@@ -336,7 +339,7 @@ jobs:
           cd "$RUNNER_TEMP/backup-status"
 
           # The bucket's side of the blobs/ row of the dashboard's object counts, "<mirror> / <bucket>".
-          # The mirror's side is "—" since simple-s3-backup stopped walking the mirror's blobs (#56).
+          # The mirror's side is "—" since the backup stopped walking the mirror's blobs.
           bucket_count() {
             git show "$1:data/content.json" | jq -r '
               .data as $data
@@ -387,8 +390,10 @@ jobs:
       # launcher/backup.sh names each task's log ${BLOB_JOB}-<array job>_<task>.log, at most one array job
       # a day, and none while the previous one, whose tasks run for up to 48 hours, is still running.
       BLOB_JOB: DANDI-Backup-Blobs
-      # How many blobs copied on several days are named.
+      # How many blobs copied more than once are named, of each kind.
       REPEATS_SHOWN: 20
+      # Where the copies of blobs copied before go, for launcher/publish_checksum_mismatches.sh to publish.
+      REPEATS_FILE: /orcd/data/dandi/001/backup/blob_copy_repeats.tsv
       REMOTE_THEN: ${{ needs.ReadBucketGrowth.outputs.remote_then }}
       REMOTE_NOW: ${{ needs.ReadBucketGrowth.outputs.remote_now }}
       THEN_DATE: ${{ needs.ReadBucketGrowth.outputs.then_date }}
@@ -419,9 +424,9 @@ jobs:
               -mmin -"$((GROWTH_DAYS * 24 * 60))" | sort -V)
           fi
           # s5cmd prints "cp s3://dandiarchive/blobs/<key> <local path>" for each object it copies (and
-          # nothing for one it skips), and simple-s3-backup's blob backup sends that to the task's log.
-          # One record of the totals, "C <copies> <distinct keys> <array jobs>", and one per key copied by
-          # more than one array job, so on more than one day: "R <array jobs> <key> <their IDs>".
+          # nothing for one it skips), and the blob backup sends that to the task's log.
+          # The totals: "C <copies> <distinct keys> <array jobs>". Blobs copied more than once are
+          # counted from the ledger below, which goes back further than the logs.
           tallies=""
           if [ "${#logs[@]}" -gt 0 ]; then
             tallies=$(awk '
@@ -433,21 +438,11 @@ jobs:
               $1 == "cp" && index($2, "s3://dandiarchive/blobs/") == 1 {
                 key = substr($2, length("s3://dandiarchive/") + 1)
                 copies++
-                if (!(key in days)) distinct++
-                if (!((key, array) in seen)) {
-                  seen[key, array] = 1
-                  days[key]++
-                  which[key] = which[key] (which[key] == "" ? "" : ",") array
-                }
+                if (!(key in seen)) { seen[key] = 1; distinct++ }
               }
-              END {
-                printf "C %d %d %d\n", copies, distinct, array_count
-                for (key in days) if (days[key] > 1) printf "R %d %s %s\n", days[key], key, which[key]
-              }' "${logs[@]}")
+              END { printf "C %d %d %d\n", copies, distinct, array_count }' "${logs[@]}")
           fi
           read -r _ copies distinct array_count <<< "$(grep '^C ' <<< "$tallies" || echo "C 0 0 0")"
-          repeats=$(grep '^R ' <<< "$tallies" | sort -k2,2nr -k3,3 || true)
-          repeat_count=$(grep -c . <<< "$repeats" || true)
 
           if [ "${#logs[@]}" -eq 0 ]; then
             report="No ${BLOB_JOB} log in ${LOG_DIRECTORY} was written in the last ${GROWTH_DAYS} days, so no blob was copied."
@@ -464,19 +459,32 @@ jobs:
           How many blobs the bucket gained is unknown: ${BUCKET_NOTE:-Read bucket growth reported nothing; see the run.}"
           fi
 
-          if [ "$repeat_count" -gt 0 ]; then
-            # A blob copied again on another day had a local copy of the wrong size, or none: verify-checksums
-            # deletes a copy that does not match the bucket, so one it wrongly flags is deleted and copied every day.
-            echo "::warning title=Blobs copied on several days::${repeat_count} blobs were copied by more than one daily blob backup in the last ${GROWTH_DAYS} days."
-            report="${report}
-          ${repeat_count} of those blobs were copied by more than one daily blob backup, which a copy deleted every day
-          (by DANDI-Verify-Checksums, see the checksum mismatch ledger) or a copy that never keeps its size would explain:
-          $(head -n "$REPEATS_SHOWN" <<< "$repeats" | awk '{ printf "  %s: %d days (array jobs %s)\n", $3, $2, $4 }')"
-            if [ "$repeat_count" -gt "$REPEATS_SHOWN" ]; then
-              report="${report}
-            ... and $((repeat_count - REPEATS_SHOWN)) more"
-            fi
+          # The ledger of every blob copy. The backfill adds the copies of the logs it does not hold yet:
+          # at first those made before the blob backup recorded them itself, then any it failed to
+          # record. A blob copied again had a local copy of the wrong size, or none. The report explains
+          # such a copy by a deletion in the backup's other ledgers (a checksum mismatch, or a blob no
+          # longer in the bucket) or a change of size, and exits 1 on one made in the window without.
+          copied_again=0
+          dandicompute backup copies backfill --logs "$LOG_DIRECTORY" \
+            || echo "::warning title=Ledger not backfilled::Could not add the logged copies to the ledger of blob copies; see the log."
+          ledger_report=$(dandicompute backup copies report --days "$GROWTH_DAYS" --shown "$REPEATS_SHOWN" --repeats "$REPEATS_FILE") \
+            && ledger_status=0 || ledger_status=$?
+          if [ "$ledger_status" -eq 1 ]; then
+            copied_again=1
+            echo "::error title=Blob copied again::The blob backup copied again, in the last ${GROWTH_DAYS} days, a blob it had copied before, for no reason the ledger knows of."
+            ledger_report="${ledger_report}
+          A blob is copied only when the mirror has no copy of the bucket's size. Neither a checksum mismatch
+          nor a blob no longer in the bucket deleted the copy before, and its size did not change, so something
+          else deleted or changed it: see the logs of both tasks. Every such copy is listed at
+          https://github.com/dandi-compute/dandi-compute-global-logs/blob/blob-copy-repeats/blob-copy-repeats.tsv"
+          elif [ "$ledger_status" -ne 0 ]; then
+            echo "::warning title=Blob copies unknown::Could not read the ledger of blob copies."
+            ledger_report="Could not read the ledger of blob copies (dandicompute exited ${ledger_status}). ${ledger_report}"
+          elif grep -q 'The latest unexplained ones' <<< "$ledger_report"; then
+            echo "::warning title=Blobs copied again before::The ledger of blob copies holds unexplained copies of blobs copied before, from before the last ${GROWTH_DAYS} days."
           fi
+          report="${report}
+          ${ledger_report}"
 
           if [ "$copies" -eq 0 ] && [ "${gained_remotely:-1}" -gt 0 ]; then
             if [ -n "$gained_remotely" ]; then
@@ -486,35 +494,35 @@ jobs:
             fi
             if [ "${#logs[@]}" -gt 0 ]; then
               report="${report}
-          If the logs have no \"cp s3://\" line at all, the simple-s3-backup checkout at /orcd/data/dandi/001/backup/simple-s3-backup
-          may predate https://github.com/dandi/simple-s3-backup/pull/57, from which s5cmd's output reaches them."
+          If the logs have no \"cp s3://\" line at all, s5cmd's output no longer reaches them: see
+          \`dandicompute backup blobs\` in the dandi-compute-core checkout the jobs run from."
             fi
             write_report "The blob mirror has not grown in ${GROWTH_DAYS} days. ${report}"
             exit 1
           fi
           write_report "$report"
+          exit "$copied_again"
 
   CheckDeletions:
+    needs: CheckEngaging
+    if: ${{ needs.CheckEngaging.outputs.online == 'true' }}
     name: Check deletions
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, mit, engaging, submitter]
+    # As for Check backup jobs.
+    defaults:
+      run:
+        shell: bash --noprofile --norc -c "test -x /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/record.sh && exec /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/record.sh logs check-backup -- bash --noprofile --norc -eo pipefail $0; echo record.sh not found, running unrecorded >&2; exec bash --noprofile --norc -eo pipefail $0" {0}
+    timeout-minutes: 15
     outputs:
       report: ${{ steps.deletions.outputs.report }}
     env:
-      RECORD_URL: https://raw.githubusercontent.com/dandi-compute/dandi-compute-global-logs/refs/heads/not-in-bucket/not-in-bucket.tsv
-      # simple-s3-backup's partitions.json, which sets how long a blob is kept before it is deleted from
-      # the mirror, and before it, the code that set it.
-      SPEC_URL: https://raw.githubusercontent.com/dandi/simple-s3-backup/main/src/simple_s3_backup/partitions.json
-      GRACE_SOURCE_URL: https://raw.githubusercontent.com/dandi/simple-s3-backup/main/src/simple_s3_backup/_base/_not_in_bucket.py
       # A head's checksum run comes every few days, and the first pass over the mirror takes longer.
       OVERDUE_DAYS: 7
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
       - name: Check that the blobs no longer in the bucket are deleted when due
         id: deletions
         run: |
-          set -uo pipefail
           write_report() {
             echo "$1"
             {
@@ -528,28 +536,14 @@ jobs:
             printf 'report<<%s\n%s\n%s\n' "$delimiter" "$1" "$delimiter" >> "$GITHUB_OUTPUT"
           }
 
-          status=$(curl -sS -o "$RUNNER_TEMP/not-in-bucket.tsv" -w '%{http_code}' "$RECORD_URL") || status=000
-          if [ "$status" = 404 ]; then
-            # Nothing has been found missing yet, or the record has not been published.
-            write_report "No record of blobs no longer in the bucket is published yet (${RECORD_URL})."
-            exit 0
-          elif [ "$status" != 200 ]; then
-            echo "::error title=Record unreadable::Could not download ${RECORD_URL} (HTTP ${status})."
-            write_report "Could not download the record of blobs no longer in the bucket (HTTP ${status}), so whether they are deleted when due is unknown."
-            exit 1
-          fi
-          # Without simple-s3-backup's own number of days, from either, not_in_bucket.py takes 183.
-          curl -sSf -o "$RUNNER_TEMP/partitions.json" "$SPEC_URL" \
-            || curl -sSf -o "$RUNNER_TEMP/grace.py" "$GRACE_SOURCE_URL" \
-            || echo "::warning::Could not read simple-s3-backup's grace period from ${SPEC_URL} or ${GRACE_SOURCE_URL}; taking 183 days."
-
           # The step's shell stops at the first failing command, so the exit status is kept this way.
-          report=$(python3 launcher/not_in_bucket.py --record "$RUNNER_TEMP/not-in-bucket.tsv" \
-            --spec "$RUNNER_TEMP/partitions.json" --grace-source "$RUNNER_TEMP/grace.py" \
-            --overdue "$OVERDUE_DAYS") && checked=0 || checked=$?
+          # The grace period is the backup's own, from its partitions.json.
+          report=$(dandicompute backup pending-deletions --overdue "$OVERDUE_DAYS") && checked=0 || checked=$?
           write_report "$report"
           if [ "$checked" -eq 1 ]; then
             echo "::error title=Deletions overdue::A mirrored blob is more than ${OVERDUE_DAYS} days past its deletion date."
+          elif [ "$checked" -ne 0 ]; then
+            echo "::error title=Record unreadable::Could not read the record of blobs no longer in the bucket."
           fi
           exit "$checked"
 
@@ -593,19 +587,20 @@ jobs:
           to: cody.c.baker.phd@gmail.com  # Add more with comma separation (no spaces)
           from: DANDI Compute <dandi-compute@users.noreply.github.com>
           body: |
-            The check of the DANDI S3 backup on MIT Engaging found a problem. Job capsules whose blob is not in the mirror fail on a missing input, and those whose blob in the mirror does not match the bucket (DANDI-Verify-Checksums, which deletes such a copy for the next blob backup to copy again) read the wrong data. A DANDI-Verify-Blobs failure whose log has [MISPLACED] or [MISSING] lines means a blob head is on a partition that simple-s3-backup's partitions.json does not assign it to, or missing from the one it does; without them, the check itself failed to run. The blob backup fills a missing head, and the Cleanup misplaced blobs workflow (https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/cleanup-misplaced-blobs.yml), a dry run first and then with apply checked, deletes the copies left on the other partition once the assigned one holds them completely.
+            The check of the DANDI S3 backup on MIT Engaging found a problem. Job capsules whose blob is not in the mirror fail on a missing input, and those whose blob in the mirror does not match the bucket (DANDI-Verify-Checksums, which deletes such a copy for the next blob backup to copy again) read the wrong data. A DANDI-Verify-Blobs failure whose log has [MISPLACED] or [MISSING] lines means a blob head is on a partition that the backup's partitions.json does not assign it to, or missing from the one it does; without them, the check itself failed to run. The blob backup fills a missing head, and the Cleanup misplaced blobs workflow (https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/cleanup-misplaced-blobs.yml), a dry run first and then with apply checked, deletes the copies left on the other partition once the assigned one holds them completely.
 
             Backup jobs (${{ needs.CheckBackupJobs.result }}):
             ${{ needs.CheckBackupJobs.outputs.report || 'No report. The check did not run (the runner was offline) or failed before reporting; see the run.' }}
 
-            Mirror growth, the blobs the blob backup copied in the last 3 days (${{ needs.CheckMirrorGrowth.result }}):
+            Mirror growth, the blobs the blob backup copied in the last 3 days, and ever (${{ needs.CheckMirrorGrowth.result }}):
             ${{ needs.CheckMirrorGrowth.outputs.report || 'No report. The check did not run (the runner was offline) or failed before reporting; see the run.' }}
 
             Deletions from the mirror (${{ needs.CheckDeletions.result }}):
-            ${{ needs.CheckDeletions.outputs.report || 'No report; see the run.' }}
+            ${{ needs.CheckDeletions.outputs.report || 'No report. The check did not run (the runner was offline) or failed before reporting; see the run.' }}
 
             Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
             Checksum mismatches so far: https://github.com/dandi-compute/dandi-compute-global-logs/blob/checksum-mismatches/checksum-mismatches.tsv
+            Blobs copied more than once: https://github.com/dandi-compute/dandi-compute-global-logs/blob/blob-copy-repeats/blob-copy-repeats.tsv
             Dashboard: https://github.com/dandi/backup-status
-            Partition spec: https://github.com/dandi/simple-s3-backup/blob/main/src/simple_s3_backup/partitions.json
+            Partition spec: https://github.com/dandi-compute/dandi-compute-core/blob/main/src/dandi_compute_code/backup/partitions.json
             Blobs no longer in the bucket, deleted from the mirror after 183 days: https://github.com/dandi-compute/dandi-compute-global-logs/blob/not-in-bucket/not-in-bucket.tsv
