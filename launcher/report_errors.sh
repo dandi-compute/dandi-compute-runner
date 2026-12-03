@@ -8,7 +8,7 @@
 # errors/YYYY-MM-DD branch (see launcher/record.sh), so the report can be read from GitHub
 # without a shell on the cluster.
 #
-#   backup-checkout     the simple-s3-backup checkout the backup jobs run from, compared with
+#   backup-checkout     the dandi-compute-core checkout the backup jobs run from, compared with
 #                       GitHub, and the crontab installed on the login node
 #   backup-environment  the setup of the blob backup job replayed in cron's environment, the lock
 #                       files, the blob mirror's directories and access to the S3 bucket
@@ -39,13 +39,15 @@ set -uo pipefail
 
 SECTION="${1:-}"
 BACKUP_DIRECTORY=/orcd/data/dandi/001/backup
-BACKUP_CHECKOUT="$BACKUP_DIRECTORY/simple-s3-backup"
-BACKUP_REPOSITORY_URL=https://github.com/dandi/simple-s3-backup
-BLOB_SCRIPT="$BACKUP_CHECKOUT/scripts/backup_blobs_batch_deployment.sh"
+# The backup is dandi-compute-core's (dandicompute backup), formerly simple-s3-backup.
+BACKUP_CHECKOUT=/orcd/data/dandi/001/dandi-compute/dandi-compute-core
+BACKUP_REPOSITORY_URL=https://github.com/dandi-compute/dandi-compute-core
+BACKUP_SCRIPT_DIRECTORY="$BACKUP_CHECKOUT/src/dandi_compute_code/backup/slurm"
+BLOB_SCRIPT="$BACKUP_SCRIPT_DIRECTORY/backup_blobs_batch_deployment.sh"
 BACKUP_LOG_DIRECTORY="$BACKUP_DIRECTORY/logs"
-# Which partition each blob head belongs on is simple-s3-backup's to decide, so it is read from
-# that checkout's spec rather than repeated here.
-PARTITION_SPEC="$BACKUP_CHECKOUT/src/simple_s3_backup/partitions.json"
+# Which partition each blob head belongs on is the backup's to decide, so it is read from that
+# checkout's spec rather than repeated here.
+PARTITION_SPEC="$BACKUP_CHECKOUT/src/dandi_compute_code/backup/partitions.json"
 PARTITIONS=()
 declare -A BLOB_HEAD_PARTITION=()
 if spec=$(python3 -c '
@@ -162,7 +164,7 @@ group_errors() {
 # --- backup-checkout ------------------------------------------------------------------------
 
 section_backup_checkout() {
-    echo "## The simple-s3-backup checkout the backup jobs run from: $BACKUP_CHECKOUT"
+    echo "## The dandi-compute-core checkout the backup jobs run from: $BACKUP_CHECKOUT"
     if ! git -C "$BACKUP_CHECKOUT" rev-parse --git-dir > /dev/null 2>&1; then
         echo "It is not a git checkout."
         fact checkout_state "missing or not a git checkout"
@@ -204,7 +206,7 @@ section_backup_checkout() {
     show "Changes against HEAD" git -C "$BACKUP_CHECKOUT" diff HEAD
     show "Untracked files" git -C "$BACKUP_CHECKOUT" ls-files --others --exclude-standard
     local script
-    for script in "$BACKUP_CHECKOUT"/scripts/*.sh; do
+    for script in "$BACKUP_SCRIPT_DIRECTORY"/*.sh; do
         show "Deployed $(basename "$script")" cat "$script"
     done
 
@@ -238,7 +240,7 @@ section_backup_environment() {
     fi
     show "SBATCH directives of $BLOB_SCRIPT" grep '^#SBATCH' "$BLOB_SCRIPT"
 
-    # Every command of the script before its first line that runs s3backup, each failure reported
+    # Every command of the script before its first line that runs dandicompute, each failure reported
     # where it happens (without `set -e`, a failed setup step only shows in the last command's
     # status). The script is cut there rather than having that line dropped, which would leave an
     # `if` around it without a body.
@@ -248,17 +250,17 @@ section_backup_environment() {
     {
         echo "trap 'echo \"!!! exit \$? from: \$BASH_COMMAND\" >&2' ERR"
         echo 'set -x'
-        awk '/s3backup/ { exit } /^[[:space:]]*(#|$)/ { next } { print }' "$BLOB_SCRIPT"
+        awk '/^[^#]*dandicompute backup/ { exit } /^[[:space:]]*(#|$)/ { next } { print }' "$BLOB_SCRIPT"
         echo 'set +x'
         cat << 'PROBE'
 echo "--- after the setup"
 echo "CONDA_PREFIX=${CONDA_PREFIX:-}"
 echo "PATH=$PATH"
-type s3backup s5cmd python flock
-echo "--- s3backup dandi blobs --help"
-s3backup dandi blobs --help
-echo "--- the package s3backup runs"
-python -c 'import simple_s3_backup._base as base, simple_s3_backup; print(simple_s3_backup.__file__)'
+type dandicompute s5cmd python flock
+echo "--- dandicompute backup blobs --help"
+dandicompute backup blobs --help
+echo "--- the package dandicompute runs"
+python -c 'import dandi_compute_code.backup as backup; print(backup.__file__)'
 echo "--- s5cmd"
 s5cmd version
 echo "--- listing a blob prefix with the job's credentials"
@@ -267,7 +269,7 @@ echo "--- the same without signing"
 s5cmd --no-sign-request ls 's3://dandiarchive/blobs/482/5cf/*'
 PROBE
     } > "$probe"
-    show "Commands replayed (from $BLOB_SCRIPT, up to its first line that runs s3backup)" cat "$probe"
+    show "Commands replayed (from $BLOB_SCRIPT, up to its first line that runs dandicompute)" cat "$probe"
     echo
     echo "### Replayed in cron's environment (only HOME, LOGNAME, USER, SHELL=/bin/sh and PATH=/usr/bin:/bin set), as array task $REPRODUCE_TASK"
     local status
@@ -637,16 +639,16 @@ likely_cause() {
             echo "conda is not set up in the job's shell, so the environment is never activated." ;;
         *"module: command not found"* | *"Lmod has detected"* | *"unknown module"* | *"are unknown"*)
             echo "The module system, or the module the script loads, is not available to the job." ;;
-        *"s3backup: command not found"* | *"failed to execute s3backup"* | *"s3backup: No such file"*)
-            echo "s3backup is not on PATH: the environment is not activated, or the package is not installed in it." ;;
+        *"dandicompute: command not found"* | *"failed to execute dandicompute"* | *"dandicompute: No such file"*)
+            echo "dandicompute is not on PATH: the environment is not activated, or dandi-compute-core is not installed in it." ;;
         *ModuleNotFoundError* | *ImportError*)
-            echo "s3backup cannot import a package: $(grep -oE '(ModuleNotFoundError|ImportError): .*' <<< "$text" | tail -n 1)" ;;
+            echo "dandicompute cannot import a package: $(grep -oE '(ModuleNotFoundError|ImportError): .*' <<< "$text" | tail -n 1)" ;;
         *"cannot open lock file"* | *"Permission denied"*)
             echo "A file or directory the job writes is not writable: $(grep -E 'cannot open lock file|Permission denied' <<< "$text" | tail -n 1)" ;;
         *"Disk quota exceeded"* | *"No space left on device"*)
             echo "A quota or a full disk stops the job: $(grep -E 'Disk quota exceeded|No space left on device' <<< "$text" | tail -n 1)" ;;
         *Traceback*)
-            echo "s3backup raised an exception: $(grep -E '^[A-Za-z_.]+(Error|Exception)' <<< "$text" | tail -n 1)" ;;
+            echo "dandicompute raised an exception: $(grep -E '^[A-Za-z_.]+(Error|Exception)' <<< "$text" | tail -n 1)" ;;
         *)
             return 1 ;;
     esac

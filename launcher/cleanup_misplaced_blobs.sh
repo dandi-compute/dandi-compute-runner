@@ -8,12 +8,12 @@
 #SBATCH --open-mode=append
 #
 # cleanup_misplaced_blobs.sh - delete the blob directories left on a partition that
-# simple-s3-backup's partitions.json does not assign them to, such as heads a-f stranded on 001
+# the backup's partitions.json does not assign them to, such as heads a-f stranded on 001
 # from before the 001/002 split.
 #
 # Usage: sbatch cleanup_misplaced_blobs.sh [--apply]
 #
-# Runs `s3backup dandi cleanup-misplaced-blobs` of simple-s3-backup, a dry run that only lists what
+# Runs `dandicompute backup cleanup-misplaced-blobs` of dandi-compute-core, a dry run that only lists what
 # it would delete unless given --apply. Even then it deletes a misplaced sub-directory only once the
 # assigned partition holds a complete copy of the same size, so a run cut short, or requeued after a
 # preemption, is safe to run again. It stats every file of the misplaced directories and of their
@@ -53,9 +53,9 @@ esac
 # shellcheck source=/dev/null
 source /etc/profile.d/modules.sh  # Not set up for a non-interactive shell otherwise
 module load miniforge
-conda activate /orcd/data/dandi/001/environments/name-s3+backup_env
+conda activate /orcd/data/dandi/001/environments/name-dandi+compute_env
 
-# Only after the setup above, which reads unset variables (as in simple-s3-backup's scripts).
+# Only after the setup above, which reads unset variables (as in the backup's own SLURM scripts).
 set -uo pipefail
 
 LOCK=/orcd/data/dandi/001/backup/flocks/cleanup_misplaced_blobs.lock
@@ -65,7 +65,7 @@ export PYTHONUNBUFFERED=1
 
 echo "$(date --iso-8601=seconds) cleanup-misplaced-blobs ${APPLY[*]:-(dry run)} in SLURM job ${SLURM_JOB_ID:-none} on $(hostname)"
 # -n: a second cleanup, dry run or not, would only race the first over the same directories.
-flock -n -E 75 "$LOCK" s3backup dandi cleanup-misplaced-blobs "${APPLY[@]}"
+flock -n -E 75 "$LOCK" dandicompute backup cleanup-misplaced-blobs "${APPLY[@]}"
 status=$?
 if [ "$status" -eq 75 ]; then
     echo "Another cleanup holds $LOCK, so this one did not run." >&2

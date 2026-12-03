@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# backup.sh - submit one of the S3 backup jobs of simple-s3-backup.
+# backup.sh - submit one of the S3 backup jobs of dandi-compute-core (`dandicompute backup`).
 #
 # Usage: backup.sh blobs|nonblobs|zarr|dashboard|checksums|verify-blobs
 #
@@ -8,9 +8,9 @@
 # partitions, from which every job capsule reads its input, and update the dashboard at
 # https://github.com/dandi/backup-status, `checksums` verifies the content of the blob mirror
 # against the bucket, and `verify-blobs` checks that each blob head's directories are on the
-# partition simple-s3-backup's partitions.json assigns it, and only there. Their scripts are those
-# of the simple-s3-backup checkout at /orcd/data/dandi/001/backup/simple-s3-backup, which this
-# repository does not manage.
+# partition the backup's partitions.json assigns it, and only there. Their SLURM scripts are those
+# of the dandi-compute-core checkout, in src/dandi_compute_code/backup/slurm/, and they run
+# `dandicompute backup ...` from the shared environment the Update codebase workflow installs it in.
 #
 # Each job writes its output to LOG_DIRECTORY, one file per job or array task named after the job
 # and its ID, so the Check backup workflow can show why a task failed. Logs older than
@@ -27,7 +27,7 @@ fi
 set -uo pipefail
 
 BACKUP_DIRECTORY=/orcd/data/dandi/001/backup
-SCRIPT_DIRECTORY="$BACKUP_DIRECTORY/simple-s3-backup/scripts"
+SCRIPT_DIRECTORY=/orcd/data/dandi/001/dandi-compute/dandi-compute-core/src/dandi_compute_code/backup/slurm
 LOCK_DIRECTORY="$BACKUP_DIRECTORY/flocks"
 LOG_DIRECTORY="$BACKUP_DIRECTORY/logs"
 LOG_RETENTION_DAYS=30

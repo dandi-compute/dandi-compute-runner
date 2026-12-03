@@ -1,7 +1,7 @@
 name: Cleanup misplaced blobs
 
-# Submits launcher/cleanup_misplaced_blobs.sh, which runs simple-s3-backup's
-# `s3backup dandi cleanup-misplaced-blobs` in a SLURM job of its own: a dry run, or with `apply`
+# Submits launcher/cleanup_misplaced_blobs.sh, which runs dandi-compute-core's
+# `dandicompute backup cleanup-misplaced-blobs` in a SLURM job of its own: a dry run, or with `apply`
 # the deletion of the blob directories left on a partition partitions.json does not assign them
 # to, once the assigned one holds a complete copy. Run it when DANDI-Verify-Blobs reports
 # [MISPLACED] heads, a dry run first. The cleanup takes hours, and the runner also processes the
