@@ -21,9 +21,10 @@ name: Check backup
 #     the "cp s3://dandiarchive/blobs/..." line s5cmd writes to a DANDI-Backup-Blobs task's log for
 #     each blob it copies. It fails when none was copied while
 #     the bucket gained blobs, which catches a backup that stops copying without any task failing.
-#     How many the bucket gained, Read bucket growth takes from the history of
-#     https://github.com/dandi/backup-status, which the dashboard job updates every morning; the
-#     dashboard no longer counts the mirror's blobs. It then reports from the ledger of every blob
+#     How many the bucket gained, Read bucket growth takes from the history of the backup's dashboard,
+#     which the dashboard job writes every morning and the runner publishes to the backup-status branch
+#     of the global logs (launcher/publish_checksum_mismatches.sh backup-status); the dashboard no
+#     longer counts the mirror's blobs. It then reports from the ledger of every blob
 #     copy, which the blob backup keeps for good (`dandicompute backup copies report`): how many blobs
 #     were copied ever and in the window, and how many more than once. A blob is copied only when the
 #     mirror has no copy of its size, so once, unless verify-checksums deleted its copy for not
@@ -33,6 +34,10 @@ name: Check backup
 #     (`dandicompute backup pending-deletions --overdue`). It fails when a blob is still waiting more
 #     than OVERDUE_DAYS past the day the checksum job should have deleted it from the mirror, which
 #     catches deletions that stop happening.
+#   - Check dashboard reads the same dashboard and fails when it has not been updated for STALE_DAYS,
+#     or when a partition of the mirror is more than DISK_THRESHOLD percent full. These were the
+#     alerts of https://github.com/dandi/backup-status, where the dashboard was pushed until December
+#     2026.
 #
 # When the only problem is checksum mismatches, the email is a short one naming the blobs; otherwise
 # it is the full report, which names them too.
@@ -55,6 +60,9 @@ permissions:
 env:
   # The days over which Check mirror growth looks for copied blobs and bucket growth.
   GROWTH_DAYS: 3
+  # The backup's dashboard, as the runner publishes it (launcher/publish_checksum_mismatches.sh).
+  DASHBOARD_REPOSITORY: https://github.com/dandi-compute/dandi-compute-global-logs
+  DASHBOARD_BRANCH: backup-status
 
 jobs:
   CheckEngaging:
@@ -332,8 +340,9 @@ jobs:
             echo "note=$1" >> "$GITHUB_OUTPUT"
           }
           # Only the history is fetched up front; each file version is fetched when it is read.
-          if ! git clone --quiet --filter=blob:none --no-checkout https://github.com/dandi/backup-status "$RUNNER_TEMP/backup-status"; then
-            note "Could not clone https://github.com/dandi/backup-status."
+          if ! git clone --quiet --filter=blob:none --no-checkout --single-branch --branch "$DASHBOARD_BRANCH" \
+              "$DASHBOARD_REPOSITORY" "$RUNNER_TEMP/backup-status"; then
+            note "Could not clone the ${DASHBOARD_BRANCH} branch of ${DASHBOARD_REPOSITORY}."
             exit 0
           fi
           cd "$RUNNER_TEMP/backup-status"
@@ -351,7 +360,7 @@ jobs:
           newest=$(git rev-list -1 HEAD -- data/content.json)
           newest_date=$(git log -1 --format=%cI "$newest")
           if [ "$(date -d "$newest_date" +%s)" -lt "$(date -d "${GROWTH_DAYS} days ago" +%s)" ]; then
-            # backup-status's own Check last update time workflow emails about that.
+            # Check dashboard fails on that.
             note "The backup dashboard was last updated at ${newest_date}, more than ${GROWTH_DAYS} days ago."
             exit 0
           fi
@@ -363,7 +372,7 @@ jobs:
           remote_then=$(bucket_count "$oldest")
           remote_now=$(bucket_count "$newest")
           if ! [[ "$remote_then" =~ ^[0-9]+$ && "$remote_now" =~ ^[0-9]+$ ]]; then
-            note "Could not read the bucket's blob counts from data/content.json of https://github.com/dandi/backup-status."
+            note "Could not read the bucket's blob counts from data/content.json of the ${DASHBOARD_BRANCH} branch of ${DASHBOARD_REPOSITORY}."
             exit 0
           fi
           {
@@ -547,17 +556,87 @@ jobs:
           fi
           exit "$checked"
 
+  CheckDashboard:
+    name: Check dashboard
+    runs-on: ubuntu-latest
+    outputs:
+      report: ${{ steps.dashboard.outputs.report }}
+    env:
+      # The dashboard job runs every morning, so a dashboard older than this has stopped being updated.
+      STALE_DAYS: 3
+      # The share of a partition's space in use above which it is reported as nearly full.
+      DISK_THRESHOLD: 93
+
+    steps:
+      - name: Check that the dashboard is current and no partition is nearly full
+        id: dashboard
+        run: |
+          set -uo pipefail
+          write_report() {
+            echo "$1"
+            {
+              echo "### Dashboard"
+              echo
+              echo '```'
+              echo "$1"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            delimiter="REPORT_$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+            printf 'report<<%s\n%s\n%s\n' "$delimiter" "$1" "$delimiter" >> "$GITHUB_OUTPUT"
+          }
+          if ! git clone --quiet --depth 1 --single-branch --branch "$DASHBOARD_BRANCH" "$DASHBOARD_REPOSITORY" "$RUNNER_TEMP/dashboard"; then
+            echo "::error title=Dashboard unreadable::Could not clone the ${DASHBOARD_BRANCH} branch of ${DASHBOARD_REPOSITORY}."
+            write_report "Could not read the dashboard (the ${DASHBOARD_BRANCH} branch of ${DASHBOARD_REPOSITORY})."
+            exit 1
+          fi
+          cd "$RUNNER_TEMP/dashboard"
+          failed=0
+          report=""
+
+          updated=$(git log -1 --format=%cI -- data)
+          if [ -z "$updated" ] || [ "$(date -d "$updated" +%s)" -lt "$(date -d "${STALE_DAYS} days ago" +%s)" ]; then
+            failed=1
+            echo "::error title=Dashboard not updated::The backup dashboard was last updated at ${updated:-never}, more than ${STALE_DAYS} days ago."
+            report="The backup dashboard was last updated at ${updated:-never}, more than ${STALE_DAYS} days ago. The dashboard job
+          (DANDI-Update-Backup-Dashboard) writes it every morning, and launcher/publish_checksum_mismatches.sh backup-status
+          publishes it every hour."
+          else
+            report="The backup dashboard was last updated at ${updated}."
+          fi
+
+          # Each partition's "used / total (percent%)", in the order of its "Partition" column.
+          while IFS=$'\t' read -r partition usage; do
+            percent=$(sed -n 's/.*(\([0-9.]*\)%)$/\1/p' <<< "$usage")
+            if [ -z "$percent" ]; then
+              failed=1
+              echo "::error title=Disk usage unreadable::Could not read the usage of partition ${partition} from data/disk.json."
+              report="${report}
+          Partition ${partition}: could not read its usage (${usage})."
+            elif awk -v p="$percent" -v t="$DISK_THRESHOLD" 'BEGIN { exit !(p > t) }'; then
+              failed=1
+              echo "::error title=Partition nearly full::Partition ${partition} is ${percent}% full, above ${DISK_THRESHOLD}%."
+              report="${report}
+          Partition ${partition} is ${usage}, above ${DISK_THRESHOLD}%."
+            else
+              report="${report}
+          Partition ${partition}: ${usage}."
+            fi
+          done < <(jq -r '.data as $d | range($d.Partition | length) | [($d.Partition[.] | tostring), $d["Size (Used / Total)"][.]] | @tsv' data/disk.json)
+
+          write_report "$report"
+          exit "$failed"
+
   # The checks run once a day, so this sends no more than one email a day without the 24-hour
   # cooldown of the other workflows, which would skip every other day's email whenever GitHub
   # started a run a little earlier than the day before.
   NotifyOnFailure:
     if: ${{ always() && failure() }}  # 'always' for if any 'needs' are cancelled/skipped
-    needs: [CheckEngaging, CheckBackupJobs, ReadBucketGrowth, CheckMirrorGrowth, CheckDeletions]
+    needs: [CheckEngaging, CheckBackupJobs, ReadBucketGrowth, CheckMirrorGrowth, CheckDeletions, CheckDashboard]
     runs-on: ubuntu-latest
     steps:
       # Checksum mismatches alone get a short email of their own.
       - name: Send email about checksum mismatches
-        if: ${{ needs.CheckBackupJobs.outputs.only_checksum_mismatches == 'true' && needs.CheckMirrorGrowth.result == 'success' && needs.CheckDeletions.result == 'success' }}
+        if: ${{ needs.CheckBackupJobs.outputs.only_checksum_mismatches == 'true' && needs.CheckMirrorGrowth.result == 'success' && needs.CheckDeletions.result == 'success' && needs.CheckDashboard.result == 'success' }}
         uses: dawidd6/action-send-mail@67ce3558d613188179559c61d3565140cf389968 # v22
         with:
           server_address: smtp.gmail.com
@@ -576,7 +655,7 @@ jobs:
             Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
       - name: Send email notification on failure
-        if: ${{ !(needs.CheckBackupJobs.outputs.only_checksum_mismatches == 'true' && needs.CheckMirrorGrowth.result == 'success' && needs.CheckDeletions.result == 'success') }}
+        if: ${{ !(needs.CheckBackupJobs.outputs.only_checksum_mismatches == 'true' && needs.CheckMirrorGrowth.result == 'success' && needs.CheckDeletions.result == 'success' && needs.CheckDashboard.result == 'success') }}
         uses: dawidd6/action-send-mail@67ce3558d613188179559c61d3565140cf389968 # v22
         with:
           server_address: smtp.gmail.com
@@ -598,9 +677,12 @@ jobs:
             Deletions from the mirror (${{ needs.CheckDeletions.result }}):
             ${{ needs.CheckDeletions.outputs.report || 'No report. The check did not run (the runner was offline) or failed before reporting; see the run.' }}
 
+            Dashboard, its last update and each partition's usage (${{ needs.CheckDashboard.result }}):
+            ${{ needs.CheckDashboard.outputs.report || 'No report; see the run.' }}
+
             Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
             Checksum mismatches so far: https://github.com/dandi-compute/dandi-compute-global-logs/blob/checksum-mismatches/checksum-mismatches.tsv
             Blobs copied more than once: https://github.com/dandi-compute/dandi-compute-global-logs/blob/blob-copy-repeats/blob-copy-repeats.tsv
-            Dashboard: https://github.com/dandi/backup-status
+            Dashboard: https://github.com/dandi-compute/dandi-compute-global-logs/tree/backup-status
             Partition spec: https://github.com/dandi-compute/dandi-compute-core/blob/main/src/dandi_compute_code/backup/partitions.json
             Blobs no longer in the bucket, deleted from the mirror after 183 days: https://github.com/dandi-compute/dandi-compute-global-logs/blob/not-in-bucket/not-in-bucket.tsv

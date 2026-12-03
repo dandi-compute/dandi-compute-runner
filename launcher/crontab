@@ -62,3 +62,6 @@
 # never pruned. The Check backup workflow writes the copies of blobs copied before, with why, to
 # blob_copy_repeats.tsv beside it every day, and fails on one copied again for no reason it knows of.
 57 * * * * /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/publish_checksum_mismatches.sh blob-copy-repeats > /dev/null 2>&1
+# Likewise the backup's dashboard, which the 06:00 dashboard job writes to /orcd/data/dandi/001/backup/status/,
+# to the backup-status branch, which carries on the history of https://github.com/dandi/backup-status.
+7 * * * * /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/publish_checksum_mismatches.sh backup-status > /dev/null 2>&1
