@@ -151,7 +151,9 @@ jobs:
           describe() {
             awk -F'|' 'NR <= 5 { printf "  %s %s (exit %s after %s)\n", $1, $5, $6, $7 }' <<< "$1"
           }
-          FAILED_STATES='FAILED|OUT_OF_MEMORY|NODE_FAIL|BOOT_FAIL|DEADLINE'
+          # NODE_FAIL and BOOT_FAIL are failures of a cluster node, not of the backup, so they end a task
+          # otherwise, like a timeout or a preemption. The next run copies again what such a task left.
+          FAILED_STATES='FAILED|OUT_OF_MEMORY|DEADLINE'
 
           report=$(mktemp)
           mismatches=$(mktemp)
@@ -230,9 +232,9 @@ jobs:
               rm -f "$task_mismatches"
             fi
             if [ "$other_count" -gt 0 ]; then
-              # A timeout or preemption on mit_preemptable is not a failure of the backup itself;
-              # Check mirror growth notices if it keeps the mirror from growing.
-              echo "::warning title=${job} ended early::${other_count} of its tasks timed out, were preempted or were cancelled in the last ${WINDOW_HOURS} hours."
+              # A timeout, a preemption on mit_preemptable or a node failure is not a failure of the
+              # backup itself; Check mirror growth notices if it keeps the mirror from growing.
+              echo "::warning title=${job} ended early::${other_count} of its tasks timed out, were preempted, were cancelled or lost their node in the last ${WINDOW_HOURS} hours."
               describe "$others" >> "$report"
             fi
             if [ "$failed_count" -gt 0 ]; then
