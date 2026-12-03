@@ -5,8 +5,8 @@
 # Usage: backup.sh blobs|nonblobs|zarr|dashboard|checksums|verify-blobs
 #
 # Run by the crontab on the login node. The jobs mirror the DANDI S3 bucket onto the project
-# partitions, from which every job capsule reads its input, and update the dashboard at
-# https://github.com/dandi/backup-status, `checksums` verifies the content of the blob mirror
+# partitions, from which every job capsule reads its input, and write the dashboard that
+# publish_checksum_mismatches.sh backup-status publishes, `checksums` verifies the content of the blob mirror
 # against the bucket, and `verify-blobs` checks that each blob head's directories are on the
 # partition the backup's partitions.json assigns it, and only there. Their SLURM scripts are those
 # of the dandi-compute-core checkout, in src/dandi_compute_code/backup/slurm/, and they run

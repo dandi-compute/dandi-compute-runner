@@ -3,7 +3,7 @@
 # publish_checksum_mismatches.sh - keep the ledger of checksum mismatches of the S3 backup on the
 # checksum-mismatches branch of the global logs repository.
 #
-# Usage: publish_checksum_mismatches.sh [not-in-bucket|blob-copy-repeats]
+# Usage: publish_checksum_mismatches.sh [not-in-bucket|blob-copy-repeats|backup-status]
 #
 # With `not-in-bucket`, it publishes instead the record of mirrored blobs no longer in the bucket,
 # which the same job keeps (each is deleted from the mirror 183 days after it was first found
@@ -14,6 +14,13 @@
 # blob-copy-repeats.tsv on the blob-copy-repeats branch. The Check backup workflow writes that file
 # from the ledger of every blob copy (`dandicompute backup copies report --repeats`), which, at
 # about 120 bytes a copy, stays on the cluster.
+#
+# With `backup-status`, it publishes the backup's dashboard instead, which the dashboard job
+# (`dandicompute backup dashboard`) writes every morning to /orcd/data/dandi/001/backup/status/: its
+# README.md and data/disk.json, data/content.json and data/blob_heads.json, to the backup-status branch.
+# That branch carries on the history of https://github.com/dandi/backup-status, where the dashboard was
+# pushed until December 2026; the Check backup workflow reads the bucket's growth from it, and the
+# Status page of dandi-compute-page reads data/blob_heads.json.
 #
 # The DANDI-Verify-Checksums job (see launcher/backup.sh), and any `dandicompute backup verify-checksums`
 # run by hand, appends to LEDGER every mirrored blob found not to match the bucket and what became
@@ -35,6 +42,9 @@ RUNNER_REPOSITORY=/orcd/data/dandi/001/dandi-compute/dandi-compute-runner
 BRANCH=checksum-mismatches
 FILE=checksum-mismatches.tsv
 DESCRIPTION="checksum mismatches"
+# A directory to publish instead of LEDGER, and the files of it to publish, by their path in it.
+SOURCE_DIRECTORY=""
+SOURCE_FILES=()
 case "${1:-}" in
     "") ;;
     not-in-bucket)
@@ -49,7 +59,13 @@ case "${1:-}" in
         FILE=blob-copy-repeats.tsv
         DESCRIPTION="blobs copied again"
         ;;
-    *) echo "Unknown record '$1'; the others besides the default are 'not-in-bucket' and 'blob-copy-repeats'." >&2; exit 2 ;;
+    backup-status)
+        SOURCE_DIRECTORY=/orcd/data/dandi/001/backup/status
+        SOURCE_FILES=(README.md data/disk.json data/content.json data/blob_heads.json)
+        BRANCH=backup-status
+        DESCRIPTION="backup dashboard"
+        ;;
+    *) echo "Unknown record '$1'; the others besides the default are 'not-in-bucket', 'blob-copy-repeats' and 'backup-status'." >&2; exit 2 ;;
 esac
 PUBLISHED="$LOG_REPOSITORY/untracked/$BRANCH.published"
 # This script's own worktree of the shared checkout, and its own lock, so it never waits on the
@@ -59,17 +75,32 @@ LOCK_FILE="$LOG_REPOSITORY/.git/dandi-compute-$BRANCH.lock"
 LOCK_TIMEOUT_SECONDS=600
 REDACT_SCRIPT="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/redact.sed"
 
-[ -f "$LEDGER" ] || exit 0
-
 WORK_DIRECTORY=$(mktemp -d "${TMPDIR:-/tmp}/dandi-compute-ledger-XXXXXX") || exit 1
 trap 'rm -rf "$WORK_DIRECTORY"' EXIT
-LEDGER_COPY="$WORK_DIRECTORY/$FILE"
-if [ -f "$REDACT_SCRIPT" ]; then
-    sed -E -f "$REDACT_SCRIPT" "$LEDGER" > "$LEDGER_COPY" || exit 1
+# What is published, by its path on the branch, passed through redact.sed.
+STAGED="$WORK_DIRECTORY/staged"
+stage() {
+    mkdir -p "$STAGED/$(dirname "$2")" || return 1
+    if [ -f "$REDACT_SCRIPT" ]; then
+        sed -E -f "$REDACT_SCRIPT" "$1" > "$STAGED/$2"
+    else
+        sed -E -e 's#(://)[^/@[:space:]]+@#\1***@#g' "$1" > "$STAGED/$2"
+    fi
+}
+if [ -n "$SOURCE_DIRECTORY" ]; then
+    for path in "${SOURCE_FILES[@]}"; do
+        [ -f "$SOURCE_DIRECTORY/$path" ] || exit 0
+    done
+    for path in "${SOURCE_FILES[@]}"; do
+        stage "$SOURCE_DIRECTORY/$path" "$path" || exit 1
+    done
 else
-    sed -E -e 's#(://)[^/@[:space:]]+@#\1***@#g' "$LEDGER" > "$LEDGER_COPY" || exit 1
+    [ -f "$LEDGER" ] || exit 0
+    SOURCE_FILES=("$FILE")
+    stage "$LEDGER" "$FILE" || exit 1
 fi
-cmp -s "$LEDGER_COPY" "$PUBLISHED" && exit 0
+# PUBLISHED is a copy of the staged files as last published.
+diff -rq "$STAGED" "$PUBLISHED" > /dev/null 2>&1 && exit 0
 
 if [ -z "${DANDI_COMPUTE_RECORDED:-}" ]; then
     exec "$RUNNER_REPOSITORY/launcher/record.sh" logs "publish-$BRANCH" -- "$0" "$@"
@@ -95,7 +126,14 @@ fi
 cd "$WORKTREE" || exit 1
 
 runner_commit=$(git -C "$RUNNER_REPOSITORY" rev-parse --short HEAD 2> /dev/null || echo unknown)
-events=$(($(wc -l < "$LEDGER_COPY") - 1))
+if [ "$BRANCH" = backup-status ]; then
+    summary="as of $(grep -m 1 '^Last update:' "$STAGED/README.md" | sed 's/^Last update: //')"
+else
+    summary="$(($(wc -l < "$STAGED/$FILE") - 1)) events"
+fi
+mark_published() {
+    rm -rf "$PUBLISHED" && cp -r "$STAGED" "$PUBLISHED"
+}
 # The ledger is the whole content of the file, so a push GitHub turns down is redone from GitHub's
 # branch as it is then, rather than merged.
 for attempt in 1 2 3; do
@@ -110,17 +148,21 @@ for attempt in 1 2 3; do
         git fetch -q origin "+refs/heads/main:refs/remotes/origin/main" && git checkout -q -B "$BRANCH" origin/main
     fi || { echo "Could not check out $BRANCH in $WORKTREE." >&2; sleep $((attempt * 5)); continue; }
 
-    cp "$LEDGER_COPY" "$FILE" && git add -- "$FILE" || exit 1
+    cp -r "$STAGED"/. . && git add -- "${SOURCE_FILES[@]}" || exit 1
     if git diff --cached --quiet; then
-        echo "$BRANCH already holds the ledger as it is."
-        cp "$LEDGER_COPY" "$PUBLISHED"
+        echo "$BRANCH already holds the $DESCRIPTION as it is."
+        mark_published
         exit 0
     fi
-    git commit -q -m "[DANDI Compute] $DESCRIPTION: $events events (runner $runner_commit)" || exit 1
+    git commit -q -m "[DANDI Compute] $DESCRIPTION: $summary (runner $runner_commit)" || exit 1
     if git push -q origin "$BRANCH"; then
-        cp "$LEDGER_COPY" "$PUBLISHED"
-        echo "Published the ledger of $events events to $BRANCH:"
-        tail -n +2 "$LEDGER_COPY" | tail -n 20
+        mark_published
+        echo "Published the $DESCRIPTION, $summary, to $BRANCH:"
+        if [ "$BRANCH" = backup-status ]; then
+            git show --stat --format= HEAD
+        else
+            tail -n +2 "$STAGED/$FILE" | tail -n 20
+        fi
         exit 0
     fi
     sleep $((attempt * 5))
