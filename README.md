@@ -122,6 +122,7 @@ The cluster keeps a mirror of the DANDI S3 bucket on the project partitions, and
 | `DANDI-Update-Backup-Dashboard` | daily at 06:00 | Writes the backup's dashboard, which is published to [the `backup-status` branch](https://github.com/dandi-compute/dandi-compute-global-logs/tree/backup-status) of the global logs (see below) |
 | `DANDI-Verify-Checksums` | daily at 10:00 | Compares the content of each mirrored blob with its ETag in the bucket, in a 16-task array, 4 tasks at a time |
 | `DANDI-Verify-Blobs` | daily at 11:30 | Checks, by listing directories only, that each blob head is on the partition `partitions.json` assigns it and on no other |
+| `DANDI-Backup-Priority-Blobs` | every 4 hours from 00:40, unless the previous one is still running | Copies the blobs of assets qualifying for the AIND ephys pipeline that no partition holds yet (`dandicompute backup priority-blobs`), so their job capsules need not wait up to two days for the blob array to reach them. The 00:40 run comes shortly after the 00:00 trigger of Create job capsules. It never touches a blob the mirror holds, and its lock is its own, so it may run while the blob array does |
 
 The Zarr backup (`backup.sh zarr`) has been disabled since May 2026.
 
