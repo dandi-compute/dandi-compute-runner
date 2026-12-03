@@ -49,6 +49,17 @@
 # no other. It lists directories only, so it can run while the blob backup is still copying, and
 # deletes nothing; the Cleanup misplaced blobs workflow, run by hand, fixes what it finds.
 30 11 * * * /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/backup.sh verify-blobs > /dev/null 2>&1
+# Every 4 hours, starting at 00:40, copy the blobs of assets qualifying for the AIND ephys pipeline that
+# the mirror does not hold yet, so their job capsules need not wait the up to two days the blob array
+# takes to reach them. 00:40 is shortly after the 00:00 trigger of Create job capsules, which creates
+# capsules for the assets qualifying then; the later runs catch assets that qualify during the day, so
+# a capsule's blob is copied within about 4 hours rather than 2 days. A run stats the ~800 qualifying
+# blobs and copies only those on no partition, so most take minutes; backup.sh submits none while one
+# is still pending or running. It may run alongside the blob array: its lock
+# (backup_priority_blobs.lock) is not one of the array's per-task locks, it never touches a blob the
+# mirror holds, and when both copy the same new blob at once, each downloads into its own temporary
+# file and the second rename wins, which the ledger of blob copies then shows as a repeat.
+40 */4 * * * /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/backup.sh priority-blobs > /dev/null 2>&1
 
 # Every hour, the ledger of blobs whose checksum did not match the bucket, kept by the checksums job,
 # is copied to the checksum-mismatches branch of the global logs when it has changed (see
