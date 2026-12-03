@@ -41,6 +41,10 @@
 # copying. It deletes a mirrored blob that does not match the bucket, for the next blob backup to copy
 # afresh, and exits 3, which that workflow emails about on its own.
 0 22 * * * /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/backup.sh blobs > /dev/null 2>&1
+# Every 4 hours, the blobs of qualifying AIND assets that the mirror does not hold yet are copied, so their
+# job capsules need not wait for the blob array, which can take two days to reach them. It copies nothing the
+# mirror already holds, so it may run while the blob array is still copying.
+15 */4 * * * /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/backup.sh priority-blobs > /dev/null 2>&1
 #0 19 * * 0,3 /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/backup.sh zarr > /dev/null 2>&1  # Zarr was disabled in May 2026
 0 18 * * * /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/backup.sh nonblobs > /dev/null 2>&1
 0 6 * * * /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/backup.sh dashboard > /dev/null 2>&1
