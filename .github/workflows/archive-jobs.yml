@@ -1,4 +1,4 @@
-name: Archive job
+name: Archive jobs
 
 permissions:
   contents: read
