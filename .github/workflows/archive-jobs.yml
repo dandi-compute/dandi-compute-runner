@@ -38,7 +38,7 @@ jobs:
           JOB_IDS: ${{ inputs.job_ids }}
         run: |
           # Only whitespace and surrounding backticks are dropped: a `job-` prefix or a pasted
-          # `dandicompute archive add --job ...` command is rejected, not stripped.
+          # `dandicompute archive ... --job ...` command is rejected, not stripped.
           JOB_IDS=$(printf '%s' "$JOB_IDS" | tr '\r\n' '  ' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/^`+//; s/`+$//; s/^[[:space:]]+//; s/[[:space:]]+$//')
           if [ -z "$JOB_IDS" ]; then
             echo "::error::\`job_ids\` is empty. Give the bare job IDs to archive, separated by commas (e.g. \`2606245831f8,260624041e54-2\`)."
@@ -85,20 +85,39 @@ jobs:
         working-directory: /orcd/data/dandi/001/dandi-compute
         run: pip install -U dandi
 
-      - name: Archive job
+      # Copy first, then prune. Copy deletes nothing. If it fails, `-e` ends the step before prune
+      # runs, so nothing leaves 001697. Prune deletes from 001697 only the capsules whose every
+      # asset it confirms identical in 001873; any it cannot confirm stay in 001697.
+      - name: Copy jobs to the failed runs archive
         working-directory: /orcd/data/dandi/001/dandi-compute
         env:
           JOB_IDS: ${{ needs.CheckJobIds.outputs.job_ids }}
         run: |
-          echo "Archiving job IDs: $JOB_IDS"
-          # The command logs to stderr and keeps the output of its `dandi` calls to itself, so its
-          # stdout is only the closing report of what was archived.
-          dandicompute archive add --job "$JOB_IDS" --base /orcd/data/dandi/001/dandi-compute | tee "$RUNNER_TEMP/archive.txt"
+          echo "Copying job IDs from 001697 to 001873: $JOB_IDS"
+          dandicompute archive copy --job "$JOB_IDS" | tee "$RUNNER_TEMP/archive-copy.txt"
           {
-            echo "### Archived to the failed runs archive (001873)"
+            echo "### Copied from the job capsules (001697) to the failed runs archive (001873)"
             echo '```'
-            head -c 900000 "$RUNNER_TEMP/archive.txt"
-            if [ "$(wc -c < "$RUNNER_TEMP/archive.txt")" -gt 900000 ]; then
+            head -c 450000 "$RUNNER_TEMP/archive-copy.txt"
+            if [ "$(wc -c < "$RUNNER_TEMP/archive-copy.txt")" -gt 450000 ]; then
+              echo
+              echo "... truncated to fit the 1 MB summary limit; the step log has the full list."
+            fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Prune copied jobs from the job capsules
+        working-directory: /orcd/data/dandi/001/dandi-compute
+        env:
+          JOB_IDS: ${{ needs.CheckJobIds.outputs.job_ids }}
+        run: |
+          echo "Pruning from 001697 the job IDs confirmed identical in 001873: $JOB_IDS"
+          dandicompute archive prune --job "$JOB_IDS" | tee "$RUNNER_TEMP/archive-prune.txt"
+          {
+            echo "### Pruned from the job capsules (001697)"
+            echo '```'
+            head -c 450000 "$RUNNER_TEMP/archive-prune.txt"
+            if [ "$(wc -c < "$RUNNER_TEMP/archive-prune.txt")" -gt 450000 ]; then
               echo
               echo "... truncated to fit the 1 MB summary limit; the step log has the full list."
             fi
@@ -116,7 +135,7 @@ jobs:
         id: cooldown
         uses: ./.github/actions/check-cooldown
         with:
-          workflow_file: archive-job.yml
+          workflow_file: archive-jobs.yml
           token: ${{ github.token }}
 
       - name: Send email notification on failure
@@ -132,4 +151,4 @@ jobs:
           from: DANDI Compute <dandi-compute@users.noreply.github.com>
           body: |
             The manual dispatch of job archive encountered an issue!
-            Please check status at: https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/archive-job.yml
+            Please check status at: https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/archive-jobs.yml
