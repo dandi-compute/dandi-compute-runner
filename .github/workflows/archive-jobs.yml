@@ -116,7 +116,7 @@ jobs:
         id: cooldown
         uses: ./.github/actions/check-cooldown
         with:
-          workflow_file: archive-job.yml
+          workflow_file: archive-jobs.yml
           token: ${{ github.token }}
 
       - name: Send email notification on failure
@@ -132,4 +132,4 @@ jobs:
           from: DANDI Compute <dandi-compute@users.noreply.github.com>
           body: |
             The manual dispatch of job archive encountered an issue!
-            Please check status at: https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/archive-job.yml
+            Please check status at: https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/archive-jobs.yml

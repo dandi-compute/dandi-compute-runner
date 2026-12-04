@@ -1,0 +1,138 @@
+name: Archive copy
+
+# Runs dandi-compute-core's `dandicompute archive copy`, which copies the given job capsules from
+# the job capsules Dandiset (001697) to the failed runs archive (001873) on the DANDI server.
+# Nothing is deleted: run Archive prune afterwards to remove from 001697 the capsules whose copy in
+# 001873 is confirmed identical. Never scheduled.
+
+permissions:
+  contents: read
+  actions: read
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_ids:
+        description: "Bare job IDs of the capsules to copy to the failed runs archive, separated by commas, without the `job-` prefix (e.g. `2606245831f8,260624041e54-2`)."
+        required: true
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DANDI_API_KEY: ${{ secrets.DANDI_API_KEY }}
+  DANDI_DEVEL: ${{ secrets.DANDI_DEVEL }}
+  DANDICOMPUTE_OOP_FAILSAFE_LOG: ${{ vars.DANDICOMPUTE_OOP_FAILSAFE_LOG }}
+
+jobs:
+  # Checks `job_ids` on a GitHub-hosted runner, so a bad entry fails the run with a message naming it
+  # before anything runs on the cluster, rather than as an unknown job ID inside `dandicompute`,
+  # which rejects the whole list.
+  CheckJobIds:
+    name: Check job IDs
+    runs-on: ubuntu-latest
+    outputs:
+      job_ids: ${{ steps.check.outputs.job_ids }}
+    steps:
+      - name: Check job IDs
+        id: check
+        shell: bash
+        env:
+          JOB_IDS: ${{ inputs.job_ids }}
+        run: |
+          # Only whitespace and surrounding backticks are dropped: a `job-` prefix or a pasted
+          # `dandicompute archive copy --job ...` command is rejected, not stripped.
+          JOB_IDS=$(printf '%s' "$JOB_IDS" | tr '\r\n' '  ' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/^`+//; s/`+$//; s/^[[:space:]]+//; s/[[:space:]]+$//')
+          if [ -z "$JOB_IDS" ]; then
+            echo "::error::\`job_ids\` is empty. Give the bare job IDs to copy, separated by commas (e.g. \`2606245831f8,260624041e54-2\`)."
+            exit 1
+          fi
+          IDS=()
+          INVALID=()
+          IFS=',' read -ra ENTRIES <<< "$JOB_IDS"
+          for ENTRY in "${ENTRIES[@]}"; do
+            ENTRY="${ENTRY#"${ENTRY%%[![:space:]]*}"}"
+            ENTRY="${ENTRY%"${ENTRY##*[![:space:]]}"}"
+            if [[ "$ENTRY" =~ ^[0-9a-f]{12}(-[0-9]+)?$ ]]; then
+              IDS+=("$ENTRY")
+            elif [ -z "$ENTRY" ]; then
+              INVALID+=("(empty entry)")
+            else
+              INVALID+=("$ENTRY")
+            fi
+          done
+          if [ ${#INVALID[@]} -gt 0 ]; then
+            printf -v LISTED '`%s`, ' "${INVALID[@]}"
+            echo "::error::\`job_ids\` must hold only bare job IDs separated by commas, without the \`job-\` prefix (e.g. \`2606245831f8,260624041e54-2\`), but these entries are not: ${LISTED%, }."
+            exit 1
+          fi
+          JOB_IDS=$(IFS=','; printf '%s' "${IDS[*]}")
+          echo "Job IDs to copy: $JOB_IDS"
+          echo "job_ids=$JOB_IDS" >> "$GITHUB_OUTPUT"
+
+  ArchiveCopy:
+    name: Archive copy
+    needs: [CheckJobIds]
+    # Started by hand, so there is no runner check: while the runner is offline the job waits for it
+    # ("Waiting for a runner to pick up this job") and runs once it is back.
+    runs-on: [self-hosted, mit, engaging, submitter]
+    # Each step records itself in the global logs repository (see launcher/record.sh), inside
+    # GitHub's own default shell for bash. Until record.sh is on this machine (the first Update
+    # codebase run is what brings it), a step runs in that shell unrecorded rather than failing.
+    defaults:
+      run:
+        shell: bash --noprofile --norc -c "test -x /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/record.sh && exec /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/record.sh logs archive-copy -- bash --noprofile --norc -eo pipefail $0; echo record.sh not found, running unrecorded >&2; exec bash --noprofile --norc -eo pipefail $0" {0}
+
+    steps:
+      - name: Ensure DANDI CLI is kept up-to-date
+        working-directory: /orcd/data/dandi/001/dandi-compute
+        run: pip install -U dandi
+
+      - name: Archive copy
+        working-directory: /orcd/data/dandi/001/dandi-compute
+        env:
+          JOB_IDS: ${{ needs.CheckJobIds.outputs.job_ids }}
+        run: |
+          echo "Copying job IDs to the failed runs archive: $JOB_IDS"
+          dandicompute archive copy --job "$JOB_IDS" | tee "$RUNNER_TEMP/archive-copy.txt"
+          {
+            echo "### Copied from the job capsules (001697) to the failed runs archive (001873)"
+            echo '```'
+            head -c 900000 "$RUNNER_TEMP/archive-copy.txt"
+            if [ "$(wc -c < "$RUNNER_TEMP/archive-copy.txt")" -gt 900000 ]; then
+              echo
+              echo "... truncated to fit the 1 MB summary limit; the step log has the full list."
+            fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  NotifyOnFailure:
+    if: ${{ always() && failure() }}
+    needs: [CheckJobIds, ArchiveCopy]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check 24-hour cooldown
+        id: cooldown
+        uses: ./.github/actions/check-cooldown
+        with:
+          workflow_file: archive-copy.yml
+          token: ${{ github.token }}
+
+      - name: Send email notification on failure
+        if: ${{ steps.cooldown.outputs.should_notify == 'true' }}
+        uses: dawidd6/action-send-mail@67ce3558d613188179559c61d3565140cf389968 # v22
+        with:
+          server_address: smtp.gmail.com
+          server_port: 465
+          username: ${{ secrets.MAIL_USERNAME }}
+          password: ${{ secrets.MAIL_PASSWORD }}
+          subject: "DANDI Compute: archive copy failed (MIT Engaging dispatch)"
+          to: cody.c.baker.phd@gmail.com  # Add more with comma separation (no spaces)
+          from: DANDI Compute <dandi-compute@users.noreply.github.com>
+          body: |
+            The manual dispatch of archive copy encountered an issue!
+            Please check status at: https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/archive-copy.yml

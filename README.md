@@ -58,7 +58,7 @@ If both the crontab and the runner are gone, reinstall the crontab by hand from 
 The runner is usually offline only briefly, between the end of its 12-hour Slurm job (or a preemption) and the relaunch, so an offline runner is not treated as a failure and sends no email until it has lasted 3 days.
 
 - Workflows that run unattended (Process AIND Queue, Create job capsules, Update container images, Clean work directory and Refresh crontab) start with a GitHub-hosted **Check runner is online** job ([`.github/actions/check-runner`](.github/actions/check-runner/action.yml)). While the runner is offline, it skips the self-hosted job and the run still succeeds, with a notice saying so. Create job capsules, Update container images and Clean work directory first wait up to 60 minutes for the runner to come back. Process AIND Queue does not wait, since the login node dispatches it again 15 minutes later while there is work. Skipped work is not retried until the workflow's next run.
-- Workflows that are only started by hand (Archive job, Cleanup misplaced blobs, Prepare AIND test job, Update codebase) have no check. While the runner is offline, their job waits for it in GitHub's queue and runs once the runner is back. GitHub fails a self-hosted job that has waited about a day.
+- Workflows that are only started by hand (Archive jobs, Archive copy, Archive prune, Cleanup misplaced blobs, Prepare AIND test job, Update codebase) have no check. While the runner is offline, their job waits for it in GitHub's queue and runs once the runner is back. GitHub fails a self-hosted job that has waited about a day.
 - Only [Refresh crontab](https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/refresh-crontab.yml) reports an outage. When it finds the runner offline, its **Runner offline watchdog** job looks for the newest run of Refresh crontab that got onto the runner. If there is none from the last 72 hours (`OFFLINE_ALERT_HOURS`), the watchdog fails and the runner offline email goes out, at most once a day. GitHub's own email about the failed run comes on every run of Refresh crontab until the runner is back.
 
 ## Global logs
@@ -192,9 +192,18 @@ The [Refresh state](https://github.com/dandi-compute/dandi-compute-runner/action
 
 ## How to archive jobs (manual)
 
-Use the [Archive job](https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/archive-job.yml) workflow dispatch. It runs `dandicompute archive add --job <ids>` on the cluster, which moves those job capsules from the job capsules Dandiset (001697) to the failed runs archive (001873). Its one input, `job_ids`, is required: the bare job IDs of the capsules to archive, separated by commas, such as `2606245831f8,260624041e54-2`. A job ID is 12 lowercase hexadecimal characters, optionally followed by `-N`. There is no archiving by status or by pipeline.
+Use the [Archive jobs](https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/archive-jobs.yml) workflow dispatch. It runs `dandicompute archive add --job <ids>` on the cluster, which moves those job capsules from the job capsules Dandiset (001697) to the failed runs archive (001873). Its one input, `job_ids`, is required: the bare job IDs of the capsules to archive, separated by commas, such as `2606245831f8,260624041e54-2`. A job ID is 12 lowercase hexadecimal characters, optionally followed by `-N`. There is no archiving by status or by pipeline.
 
 The IDs are checked on a GitHub-hosted runner before anything runs on the cluster. Spaces and surrounding backticks are dropped. Everything else fails the run with an error naming the bad entries: an empty list, an empty entry, an ID with the `job-` prefix, or a pasted `dandicompute archive add --job ...` command. Enter only the IDs.
+
+### Copying, then pruning
+
+[Archive copy](https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/archive-copy.yml) and [Archive prune](https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/archive-prune.yml) split that move into two steps you start by hand, so nothing leaves the job capsules Dandiset (001697) until its copy in the failed runs archive (001873) is confirmed:
+
+1. **Archive copy** runs `dandicompute archive copy --job <ids>` on the cluster. It copies those job capsules from 001697 to 001873 on the DANDI server and deletes nothing. Its one input, `job_ids`, is required.
+2. **Archive prune** runs `dandicompute archive prune --job <ids>`. It deletes from 001697 only the capsules whose every asset is confirmed identical in 001873, and leaves the others. Its inputs are `job_ids` and `apply`. Unchecked, `apply` runs the prune with `--dry-run`, which deletes nothing and only reports what would go, in the run's summary. Like Cleanup misplaced blobs, run it as a dry run first, then again with `apply` checked.
+
+Both take `job_ids` exactly as Archive jobs does, and check the IDs the same way before anything runs on the cluster. Like Archive jobs, they run on the self-hosted runner and email on failure.
 
 ## How to delete failed runs (manual)
 
