@@ -12,13 +12,3 @@ Details
 - Nonblobs 31818472 log tail:
     | [2026-12-05T18:02:34.314] error: Detected 1 oom_kill event in StepId=31818472.batch. Some of the step tasks have been OOM Killed.
 - Blobs timed out: 31419544_[0,1,2,3,4,5,6,7,8]
-
-Links
-- Run: https://github.com/dandi-compute/dandi-compute-runner/actions/runs/1
-- Guide: https://github.com/dandi-compute/dandi-compute-runner#reading-the-check-backup-email
-- Dashboard: https://github.com/dandi-compute/dandi-compute-global-logs/tree/backup-status
-- Mismatches: https://github.com/dandi-compute/dandi-compute-global-logs/blob/checksum-mismatches/checksum-mismatches.tsv
-- Repeats: https://github.com/dandi-compute/dandi-compute-global-logs/blob/blob-copy-repeats/blob-copy-repeats.tsv
-- Not in bucket: https://github.com/dandi-compute/dandi-compute-global-logs/blob/not-in-bucket/not-in-bucket.tsv
-- Partitions: https://github.com/dandi-compute/dandi-compute-core/blob/main/src/dandi_compute_code/backup/partitions.json
-- Cleanup: https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/cleanup-misplaced-blobs.yml

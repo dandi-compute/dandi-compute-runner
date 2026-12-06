@@ -685,15 +685,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # A line per check with its mark and key numbers, then the details of what failed or warned,
-      # then the links. What the lines mean is in the README, which the email links.
+      # A line per check with its mark and key numbers, then the details of what failed or warned.
+      # What the lines mean is in the README (Reading the Check backup email).
       - name: Compose the email
         id: email
         # The email still goes out, with a line pointing to the run, if this fails.
         continue-on-error: true
         env:
           NEEDS: ${{ toJSON(needs) }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 .github/scripts/compose_backup_report.py
 
       - name: Send email notification on failure

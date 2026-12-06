@@ -9,7 +9,7 @@ mark here follows the same conditions:
 - ⚠️ what the workflow only warns about (a ::warning annotation),
 - ✅ the rest, and ❔ a check that did not run or did not report.
 
-Run with the workflow's `needs` context as JSON in NEEDS and the run's URL in RUN_URL; it writes
+Run with the workflow's `needs` context as JSON in NEEDS; it writes
 `subject` and `body` to GITHUB_OUTPUT, or prints them without it. What each line means is in the
 README's "Reading the Check backup email".
 """
@@ -25,21 +25,6 @@ import secrets
 import sys
 
 FAIL, WARN, OK, UNKNOWN = "❌", "⚠️", "✅", "❔"
-
-GUIDE_URL = "https://github.com/dandi-compute/dandi-compute-runner#reading-the-check-backup-email"
-GLOBAL_LOGS = "https://github.com/dandi-compute/dandi-compute-global-logs"
-LINKS = (
-    ("Guide", GUIDE_URL),
-    ("Dashboard", f"{GLOBAL_LOGS}/tree/backup-status"),
-    ("Mismatches", f"{GLOBAL_LOGS}/blob/checksum-mismatches/checksum-mismatches.tsv"),
-    ("Repeats", f"{GLOBAL_LOGS}/blob/blob-copy-repeats/blob-copy-repeats.tsv"),
-    ("Not in bucket", f"{GLOBAL_LOGS}/blob/not-in-bucket/not-in-bucket.tsv"),
-    (
-        "Partitions",
-        "https://github.com/dandi-compute/dandi-compute-core/blob/main/src/dandi_compute_code/backup/partitions.json",
-    ),
-    ("Cleanup", "https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/cleanup-misplaced-blobs.yml"),
-)
 
 # The short names of the backup jobs, in the order of the email.
 JOB_NAMES = {
@@ -238,7 +223,7 @@ def backup_jobs(job: dict, report: Report) -> None:
         if int(failed) and placement.get(name):
             details.append(
                 f"{short}: the log's [MISPLACED]/[MISSING] lines name the heads; nothing was deleted. "
-                "The blob backup refills missing heads; for misplaced ones run Cleanup (dry run, then apply)."
+                "The blob backup refills missing heads; for misplaced ones run the Cleanup misplaced blobs workflow (dry run, then apply)."
             )
         if len(failed_tasks) > 1:
             details.append(f"{short} failed: {compact_ids([task[0] for task in failed_tasks])}")
@@ -258,7 +243,7 @@ def backup_jobs(job: dict, report: Report) -> None:
             details.append("Mismatched blobs, recopied by the next blob backup:")
             details.extend(f"    {clip(line)}" for line in mismatches[:ITEMS_SHOWN] if not line.startswith("..."))
             if mismatch_count > ITEMS_SHOWN:
-                details.append(f"    +{number(mismatch_count - ITEMS_SHOWN)} more: see Mismatches")
+                details.append(f"    +{number(mismatch_count - ITEMS_SHOWN)} more in the checksum mismatch ledger")
     if passed:
         report.add(OK, " · ".join(passed))
 
@@ -338,7 +323,7 @@ def mirror_growth(job: dict, report: Report) -> None:
         if ledger_status and not listed:
             listed = [line for line in ledger.splitlines() if line.strip()]
         if listed:
-            details.append("Repeats (see Repeats):")
+            details.append("Repeats:")
             details.extend(f"    {clip(line)}" for line in listed[:ITEMS_SHOWN])
 
 
@@ -398,7 +383,7 @@ def dashboard(job: dict, report: Report) -> None:
     report.add(mark, "Dashboard: " + " · ".join(parts))
 
 
-def compose(needs: dict, run_url: str) -> tuple[str, str]:
+def compose(needs: dict) -> tuple[str, str]:
     report = Report()
     if (needs.get("CheckEngaging") or {}).get("outputs", {}).get("online") == "false":
         report.add(UNKNOWN, "Runner offline: jobs, copies and deletions not checked")
@@ -432,15 +417,12 @@ def compose(needs: dict, run_url: str) -> tuple[str, str]:
     if details:
         body += ["", "Details"]
         body += [detail if detail.startswith("    ") else f"- {detail}" for detail in details]
-    body += ["", "Links"]
-    body += [f"- Run: {run_url}"] if run_url else []
-    body += [f"- {name}: {url}" for name, url in LINKS]
     return subject, "\n".join(body) + "\n"
 
 
 def main() -> int:
     needs = json.loads(os.environ.get("NEEDS") or "{}")
-    subject, body = compose(needs, os.environ.get("RUN_URL", ""))
+    subject, body = compose(needs)
     output = os.environ.get("GITHUB_OUTPUT")
     if not output:
         print(f"Subject: {subject}\n\n{body}", end="")

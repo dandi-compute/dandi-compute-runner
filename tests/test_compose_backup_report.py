@@ -18,16 +18,13 @@ compose = importlib.util.module_from_spec(SPEC)
 sys.modules["compose"] = compose
 SPEC.loader.exec_module(compose)
 
-RUN_URL = "https://github.com/dandi-compute/dandi-compute-runner/actions/runs/1"
-
-
 def sample() -> dict:
     """The checks of 2026-12-05, as the email of that day reported them."""
     return json.loads((FIXTURES / "check_backup_2026-12-05.json").read_text())
 
 
 def render(needs: dict) -> tuple[str, str]:
-    return compose.compose(needs, RUN_URL)
+    return compose.compose(needs)
 
 
 def set_data(needs: dict, job: str, *rows: list[str], key: str = "data") -> None:
@@ -63,7 +60,7 @@ class BackupJobsTest(unittest.TestCase):
         self.assertIn("❌ Verify-Checksums: 7 blobs mismatched, copies deleted · 15 done", body)
         self.assertIn("    blobs/abc/def/4: size differs", body)
         self.assertNotIn("blobs/abc/def/5", body)
-        self.assertIn("    +2 more: see Mismatches", body)
+        self.assertIn("    +2 more in the checksum mismatch ledger", body)
 
     def test_placement_problem(self):
         needs = sample()
