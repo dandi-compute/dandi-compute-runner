@@ -39,8 +39,9 @@ name: Check backup
 #     alerts of https://github.com/dandi/backup-status, where the dashboard was pushed until December
 #     2026.
 #
-# When the only problem is checksum mismatches, the email is a short one naming the blobs; otherwise
-# it is the full report, which names them too.
+# The email (.github/scripts/compose_backup_report.py) gives a line per check with its mark and key
+# numbers, the subject the verdict, and details only of what failed or warned; the run's summary
+# keeps each check's full report.
 
 on:
   workflow_dispatch:
@@ -95,9 +96,8 @@ jobs:
         shell: bash --noprofile --norc -c "test -x /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/record.sh && exec /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/record.sh logs check-backup -- bash --noprofile --norc -eo pipefail $0; echo record.sh not found, running unrecorded >&2; exec bash --noprofile --norc -eo pipefail $0" {0}
     timeout-minutes: 15
     outputs:
-      report: ${{ steps.jobs.outputs.report }}
+      data: ${{ steps.jobs.outputs.data }}
       mismatches: ${{ steps.jobs.outputs.mismatches }}
-      only_checksum_mismatches: ${{ steps.jobs.outputs.only_checksum_mismatches }}
     env:
       # The names launcher/backup.sh gives the jobs the crontab submits every day
       # (DANDI-Backup-Priority-Blobs every 4 hours).
@@ -113,6 +113,9 @@ jobs:
       # How many failed tasks of a job have the end of their log shown, and how much of it.
       LOGS_SHOWN: 2
       LOG_LINES: 20
+      # How much of that the email shows, and how many tasks of a job it lists by ID.
+      EMAIL_LOG_LINES: 3
+      TASKS_LISTED: 100
       # A task of this job exits with this code (as sacct writes it) when it deleted mirrored blobs
       # that do not match the bucket and had no other problem (see `dandicompute backup verify-checksums`).
       CHECKSUM_JOB: DANDI-Verify-Checksums
@@ -157,10 +160,17 @@ jobs:
           FAILED_STATES='FAILED|OUT_OF_MEMORY|DEADLINE'
 
           report=$(mktemp)
+          # What the email is composed from (.github/scripts/compose_backup_report.py), one
+          # tab-separated record a line.
+          data=$(mktemp)
+          printf 'window\t%s\n' "$WINDOW_HOURS" >> "$data"
+          # The rows given as "task" records of a job: their ID, state, exit code and elapsed time.
+          task_records() {
+            awk -F'|' -v OFS='\t' -v job="$2" -v kind="$3" -v listed="$TASKS_LISTED" \
+              '$0 != "" && NR <= listed { print "task", job, kind, $1, $5, $6, $7 }' <<< "$1" >> "$data"
+          }
           mismatches=$(mktemp)
           failed=0
-          # Whether anything failed other than tasks that found checksum mismatches.
-          other_failure=0
           mismatch_count=0
           for job in $JOBS; do
             # One row per job, or per task of an array job: JobID|JobName|Submit|End|State|ExitCode|Elapsed.
@@ -191,11 +201,11 @@ jobs:
               # A blob array runs for up to 48 hours, so on the day after its submission it is still
               # running and launcher/backup.sh rightly submits no other.
               echo "${job}: none submitted in the last ${WINDOW_HOURS} hours, since the one submitted at ${earliest_in_progress} is still pending or running (${in_progress} in sacct)." >> "$report"
+              printf 'job\t%s\twaiting\t0\t0\t0\t0\t%s\t%s\n' "$job" "$in_progress" "$earliest_in_progress" >> "$data"
               continue
             fi
             if [ "$submitted" -eq 0 ] && [ -z "$ended" ]; then
               failed=1
-              other_failure=1
               echo "::error title=${job} not submitted::No ${job} job was submitted in the last ${WINDOW_HOURS} hours."
               {
                 echo "${job}: no job was submitted in the last ${WINDOW_HOURS} hours."
@@ -207,6 +217,7 @@ jobs:
                 echo "  The crontab submits it through launcher/backup.sh, which records each submission in the"
                 echo "  global logs under logs/. Check that the crontab is installed and what the last submission printed."
               } >> "$report"
+              printf 'job\t%s\tmissing\t0\t0\t0\t0\t%s\t%s\n' "$job" "$in_progress" "$earliest_in_progress" >> "$data"
               continue
             fi
 
@@ -215,6 +226,8 @@ jobs:
               mismatch_summary=", ${mismatch_task_count} found checksum mismatches"
             fi
             echo "${job}: ${completed} completed${mismatch_summary}, ${failed_count} failed, ${other_count} ended otherwise in the last ${WINDOW_HOURS} hours; ${in_progress} still pending or running." >> "$report"
+            printf 'job\t%s\tran\t%s\t%s\t%s\t%s\t%s\t%s\n' "$job" "$completed" "$mismatch_task_count" \
+              "$failed_count" "$other_count" "$in_progress" "$earliest_in_progress" >> "$data"
             if [ "$mismatch_task_count" -gt 0 ]; then
               failed=1
               # Every blob each of those tasks deleted, once, from its [MISMATCH DELETED] lines:
@@ -237,12 +250,13 @@ jobs:
               # backup itself; Check mirror growth notices if it keeps the mirror from growing.
               echo "::warning title=${job} ended early::${other_count} of its tasks timed out, were preempted, were cancelled or lost their node in the last ${WINDOW_HOURS} hours."
               describe "$others" >> "$report"
+              task_records "$others" "$job" other
             fi
             if [ "$failed_count" -gt 0 ]; then
               failed=1
-              other_failure=1
               echo "::error title=${job} failed::${failed_count} of its tasks failed in the last ${WINDOW_HOURS} hours."
               describe "$failures" >> "$report"
+              task_records "$failures" "$job" failed
               if [ "$job" = "$PLACEMENT_JOB" ]; then
                 # verify-blobs exits 1 on a placement problem, as it does on any other failure (a
                 # failed conda activate, an unreadable partitions.json, the lock held), so the note
@@ -255,6 +269,7 @@ jobs:
                     placement_problem=1
                   fi
                 done < <(awk -F'|' '{ print $1 }' <<< "$failures")
+                printf 'placement\t%s\t%s\n' "$job" "$placement_problem" >> "$data"
                 if [ "$placement_problem" -eq 1 ]; then
                   {
                     echo "  A blob head is on a partition that the backup's partitions.json does not assign it to,"
@@ -276,14 +291,18 @@ jobs:
                 echo "  End of ${log_file}:" >> "$report"
                 if [ -r "$log_file" ]; then
                   tail -n "$LOG_LINES" "$log_file" | redact | sed 's/^/    | /' >> "$report"
+                  tail -n "$EMAIL_LOG_LINES" "$log_file" | redact | tr -d '\t\r' \
+                    | awk -v OFS='\t' -v job="$job" -v id="$job_id" '{ print "log", job, id, $0 }' >> "$data"
                 else
                   echo "    (not there; jobs submitted before launcher/backup.sh sent their output to /dev/null)" >> "$report"
+                  printf 'nolog\t%s\t%s\n' "$job" "$job_id" >> "$data"
                 fi
               done < <(awk -F'|' -v shown="$LOGS_SHOWN" 'NR <= shown { print $1 }' <<< "$failures")
             fi
           done
 
           mismatch_count=$(grep -c . "$mismatches" || true)
+          printf 'mismatches\t%s\n' "$mismatch_count" >> "$data"
           shown_mismatches=$(mktemp)
           if [ "$mismatch_count" -gt 0 ]; then
             echo "::error title=Checksum mismatch::${mismatch_count} mirrored blobs did not match the bucket; their copies were deleted for the next blob backup to copy again."
@@ -307,17 +326,12 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           delimiter="REPORT_$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
           {
-            echo "report<<${delimiter}"
-            cat "$report"
+            echo "data<<${delimiter}"
+            cat "$data"
             echo "${delimiter}"
             echo "mismatches<<${delimiter}"
             cat "$shown_mismatches"
             echo "${delimiter}"
-            if [ "$mismatch_count" -gt 0 ] && [ "$other_failure" -eq 0 ]; then
-              echo "only_checksum_mismatches=true"
-            else
-              echo "only_checksum_mismatches=false"
-            fi
           } >> "$GITHUB_OUTPUT"
           exit "$failed"
 
@@ -396,7 +410,8 @@ jobs:
         shell: bash --noprofile --norc -c "test -x /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/record.sh && exec /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/record.sh logs check-backup -- bash --noprofile --norc -eo pipefail $0; echo record.sh not found, running unrecorded >&2; exec bash --noprofile --norc -eo pipefail $0" {0}
     timeout-minutes: 15
     outputs:
-      report: ${{ steps.growth.outputs.report }}
+      data: ${{ steps.growth.outputs.data }}
+      ledger: ${{ steps.growth.outputs.ledger }}
     env:
       LOG_DIRECTORY: /orcd/data/dandi/001/backup/logs
       # launcher/backup.sh names each task's log ${BLOB_JOB}-<array job>_<task>.log, at most one array job
@@ -416,6 +431,10 @@ jobs:
       - name: Count the blobs the blob backup copied
         id: growth
         run: |
+          # What the email is composed from (.github/scripts/compose_backup_report.py): tab-separated
+          # records, and the ledger's report as dandicompute writes it.
+          data=$(printf 'days\t%s' "$GROWTH_DAYS")
+          ledger_report=""
           write_report() {
             echo "$1"
             {
@@ -426,7 +445,8 @@ jobs:
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
             delimiter="REPORT_$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
-            printf 'report<<%s\n%s\n%s\n' "$delimiter" "$1" "$delimiter" >> "$GITHUB_OUTPUT"
+            printf 'data<<%s\n%s\n%s\n' "$delimiter" "$data" "$delimiter" >> "$GITHUB_OUTPUT"
+            printf 'ledger<<%s\n%s\n%s\n' "$delimiter" "$ledger_report" "$delimiter" >> "$GITHUB_OUTPUT"
           }
 
           # The logs of the blob backup tasks that wrote in the last GROWTH_DAYS days.
@@ -455,6 +475,7 @@ jobs:
               END { printf "C %d %d %d\n", copies, distinct, array_count }' "${logs[@]}")
           fi
           read -r _ copies distinct array_count <<< "$(grep '^C ' <<< "$tallies" || echo "C 0 0 0")"
+          data="${data}"$'\n'"$(printf 'logs\t%s\t%s\t%s\t%s' "${#logs[@]}" "$array_count" "$copies" "$distinct")"
 
           if [ "${#logs[@]}" -eq 0 ]; then
             report="No ${BLOB_JOB} log in ${LOG_DIRECTORY} was written in the last ${GROWTH_DAYS} days, so no blob was copied."
@@ -463,10 +484,12 @@ jobs:
           fi
           if [ -n "$REMOTE_NOW" ]; then
             gained_remotely=$((REMOTE_NOW - REMOTE_THEN))
+            data="${data}"$'\n'"$(printf 'bucket\t%s\t%s\t%s\t%s' "$REMOTE_THEN" "$REMOTE_NOW" "$THEN_DATE" "$NOW_DATE")"
             report="${report}
           Between ${THEN_DATE} and ${NOW_DATE} the bucket went from ${REMOTE_THEN} to ${REMOTE_NOW} blobs (${gained_remotely})."
           else
             gained_remotely=""
+            data="${data}"$'\n'"$(printf 'bucket_note\t%s' "${BUCKET_NOTE:-Read bucket growth reported nothing; see the run.}")"
             report="${report}
           How many blobs the bucket gained is unknown: ${BUCKET_NOTE:-Read bucket growth reported nothing; see the run.}"
           fi
@@ -477,10 +500,14 @@ jobs:
           # such a copy by a deletion in the backup's other ledgers (a checksum mismatch, or a blob no
           # longer in the bucket) or a change of size, and exits 1 on one made in the window without.
           copied_again=0
-          dandicompute backup copies backfill --logs "$LOG_DIRECTORY" \
-            || echo "::warning title=Ledger not backfilled::Could not add the logged copies to the ledger of blob copies; see the log."
+          if ! dandicompute backup copies backfill --logs "$LOG_DIRECTORY"; then
+            echo "::warning title=Ledger not backfilled::Could not add the logged copies to the ledger of blob copies; see the log."
+            data="${data}"$'\n'"$(printf 'backfill_failed\t1')"
+          fi
           ledger_report=$(dandicompute backup copies report --days "$GROWTH_DAYS" --shown "$REPEATS_SHOWN" --repeats "$REPEATS_FILE") \
             && ledger_status=0 || ledger_status=$?
+          data="${data}"$'\n'"$(printf 'ledger_status\t%s' "$ledger_status")"
+          ledger_text=$ledger_report
           if [ "$ledger_status" -eq 1 ]; then
             copied_again=1
             echo "::error title=Blob copied again::The blob backup copied again, in the last ${GROWTH_DAYS} days, a blob it had copied before, for no reason the ledger knows of."
@@ -497,8 +524,10 @@ jobs:
           fi
           report="${report}
           ${ledger_report}"
+          ledger_report=$ledger_text
 
           if [ "$copies" -eq 0 ] && [ "${gained_remotely:-1}" -gt 0 ]; then
+            data="${data}"$'\n'"$(printf 'not_growing\t1')"
             if [ -n "$gained_remotely" ]; then
               echo "::error title=Blob mirror not growing::No blob was copied in ${GROWTH_DAYS} days while the bucket gained ${gained_remotely}."
             else
@@ -527,6 +556,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       report: ${{ steps.deletions.outputs.report }}
+      status: ${{ steps.deletions.outputs.status }}
     env:
       # A head's checksum run comes every few days, and the first pass over the mirror takes longer.
       OVERDUE_DAYS: 7
@@ -552,6 +582,7 @@ jobs:
           # The grace period is the backup's own, from its partitions.json.
           report=$(dandicompute backup pending-deletions --overdue "$OVERDUE_DAYS") && checked=0 || checked=$?
           write_report "$report"
+          echo "status=${checked}" >> "$GITHUB_OUTPUT"
           if [ "$checked" -eq 1 ]; then
             echo "::error title=Deletions overdue::A mirrored blob is more than ${OVERDUE_DAYS} days past its deletion date."
           elif [ "$checked" -ne 0 ]; then
@@ -563,7 +594,7 @@ jobs:
     name: Check dashboard
     runs-on: ubuntu-latest
     outputs:
-      report: ${{ steps.dashboard.outputs.report }}
+      data: ${{ steps.dashboard.outputs.data }}
     env:
       # The dashboard job runs every morning, so a dashboard older than this has stopped being updated.
       STALE_DAYS: 3
@@ -585,10 +616,20 @@ jobs:
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
             delimiter="REPORT_$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
-            printf 'report<<%s\n%s\n%s\n' "$delimiter" "$1" "$delimiter" >> "$GITHUB_OUTPUT"
+            printf 'data<<%s\n%s\n%s\n' "$delimiter" "$data" "$delimiter" >> "$GITHUB_OUTPUT"
+          }
+          # What the email is composed from (.github/scripts/compose_backup_report.py), one
+          # tab-separated record a line.
+          data=""
+          add_data() {
+            local line
+            line=$(IFS=$'\t'; echo "$*")
+            if [ -n "$data" ]; then data+=$'\n'; fi
+            data+=$line
           }
           if ! git clone --quiet --depth 1 --single-branch --branch "$DASHBOARD_BRANCH" "$DASHBOARD_REPOSITORY" "$RUNNER_TEMP/dashboard"; then
             echo "::error title=Dashboard unreadable::Could not clone the ${DASHBOARD_BRANCH} branch of ${DASHBOARD_REPOSITORY}."
+            add_data unreadable 1
             write_report "Could not read the dashboard (the ${DASHBOARD_BRANCH} branch of ${DASHBOARD_REPOSITORY})."
             exit 1
           fi
@@ -599,12 +640,14 @@ jobs:
           updated=$(git log -1 --format=%cI -- data)
           if [ -z "$updated" ] || [ "$(date -d "$updated" +%s)" -lt "$(date -d "${STALE_DAYS} days ago" +%s)" ]; then
             failed=1
+            add_data updated "$updated" 1 "$STALE_DAYS"
             echo "::error title=Dashboard not updated::The backup dashboard was last updated at ${updated:-never}, more than ${STALE_DAYS} days ago."
             report="The backup dashboard was last updated at ${updated:-never}, more than ${STALE_DAYS} days ago. The dashboard job
           (DANDI-Update-Backup-Dashboard) writes it every morning, and launcher/publish_checksum_mismatches.sh backup-status
           publishes it every hour."
           else
             report="The backup dashboard was last updated at ${updated}."
+            add_data updated "$updated" 0 "$STALE_DAYS"
           fi
 
           # Each partition's "used / total (percent%)", in the order of its "Partition" column.
@@ -615,14 +658,17 @@ jobs:
               echo "::error title=Disk usage unreadable::Could not read the usage of partition ${partition} from data/disk.json."
               report="${report}
           Partition ${partition}: could not read its usage (${usage})."
+              add_data partition "$partition" "$usage" "" 0 "$DISK_THRESHOLD"
             elif awk -v p="$percent" -v t="$DISK_THRESHOLD" 'BEGIN { exit !(p > t) }'; then
               failed=1
               echo "::error title=Partition nearly full::Partition ${partition} is ${percent}% full, above ${DISK_THRESHOLD}%."
               report="${report}
           Partition ${partition} is ${usage}, above ${DISK_THRESHOLD}%."
+              add_data partition "$partition" "$usage" "$percent" 1 "$DISK_THRESHOLD"
             else
               report="${report}
           Partition ${partition}: ${usage}."
+              add_data partition "$partition" "$usage" "$percent" 0 "$DISK_THRESHOLD"
             fi
           done < <(jq -r '.data as $d | range($d.Partition | length) | [($d.Partition[.] | tostring), $d["Size (Used / Total)"][.]] | @tsv' data/disk.json)
 
@@ -637,55 +683,29 @@ jobs:
     needs: [CheckEngaging, CheckBackupJobs, ReadBucketGrowth, CheckMirrorGrowth, CheckDeletions, CheckDashboard]
     runs-on: ubuntu-latest
     steps:
-      # Checksum mismatches alone get a short email of their own.
-      - name: Send email about checksum mismatches
-        if: ${{ needs.CheckBackupJobs.outputs.only_checksum_mismatches == 'true' && needs.CheckMirrorGrowth.result == 'success' && needs.CheckDeletions.result == 'success' && needs.CheckDashboard.result == 'success' }}
-        uses: dawidd6/action-send-mail@67ce3558d613188179559c61d3565140cf389968 # v22
-        with:
-          server_address: smtp.gmail.com
-          server_port: 465
-          username: ${{ secrets.MAIL_USERNAME }}
-          password: ${{ secrets.MAIL_PASSWORD }}
-          subject: "DANDI Compute: checksum mismatch in the S3 backup"
-          to: cody.c.baker.phd@gmail.com  # Add more with comma separation (no spaces)
-          from: DANDI Compute <dandi-compute@users.noreply.github.com>
-          body: |
-            These blobs in the S3 backup on MIT Engaging did not match the bucket. Each corrupted copy was deleted and will be copied again by the next blob backup:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-            ${{ needs.CheckBackupJobs.outputs.mismatches }}
-
-            Ledger: https://github.com/dandi-compute/dandi-compute-global-logs/blob/checksum-mismatches/checksum-mismatches.tsv
-            Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      # A line per check with its mark and key numbers, then the details of what failed or warned,
+      # then the links. What the lines mean is in the README, which the email links.
+      - name: Compose the email
+        id: email
+        # The email still goes out, with a line pointing to the run, if this fails.
+        continue-on-error: true
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 .github/scripts/compose_backup_report.py
 
       - name: Send email notification on failure
-        if: ${{ !(needs.CheckBackupJobs.outputs.only_checksum_mismatches == 'true' && needs.CheckMirrorGrowth.result == 'success' && needs.CheckDeletions.result == 'success' && needs.CheckDashboard.result == 'success') }}
         uses: dawidd6/action-send-mail@67ce3558d613188179559c61d3565140cf389968 # v22
         with:
           server_address: smtp.gmail.com
           server_port: 465
           username: ${{ secrets.MAIL_USERNAME }}
           password: ${{ secrets.MAIL_PASSWORD }}
-          subject: "DANDI Compute: the S3 backup needs attention"
+          subject: >-
+            ${{ steps.email.outputs.subject || 'Backup check: failed (the email could not be composed)' }}
           to: cody.c.baker.phd@gmail.com  # Add more with comma separation (no spaces)
           from: DANDI Compute <dandi-compute@users.noreply.github.com>
-          body: |
-            The check of the DANDI S3 backup on MIT Engaging found a problem. Job capsules whose blob is not in the mirror fail on a missing input, and those whose blob in the mirror does not match the bucket (DANDI-Verify-Checksums, which deletes such a copy for the next blob backup to copy again) read the wrong data. A DANDI-Verify-Blobs failure whose log has [MISPLACED] or [MISSING] lines means a blob head is on a partition that the backup's partitions.json does not assign it to, or missing from the one it does; without them, the check itself failed to run. The blob backup fills a missing head, and the Cleanup misplaced blobs workflow (https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/cleanup-misplaced-blobs.yml), a dry run first and then with apply checked, deletes the copies left on the other partition once the assigned one holds them completely.
-
-            Backup jobs (${{ needs.CheckBackupJobs.result }}):
-            ${{ needs.CheckBackupJobs.outputs.report || 'No report. The check did not run (the runner was offline) or failed before reporting; see the run.' }}
-
-            Mirror growth, the blobs the blob backup copied in the last 3 days, and ever (${{ needs.CheckMirrorGrowth.result }}):
-            ${{ needs.CheckMirrorGrowth.outputs.report || 'No report. The check did not run (the runner was offline) or failed before reporting; see the run.' }}
-
-            Deletions from the mirror (${{ needs.CheckDeletions.result }}):
-            ${{ needs.CheckDeletions.outputs.report || 'No report. The check did not run (the runner was offline) or failed before reporting; see the run.' }}
-
-            Dashboard, its last update and each partition's usage (${{ needs.CheckDashboard.result }}):
-            ${{ needs.CheckDashboard.outputs.report || 'No report; see the run.' }}
-
-            Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-            Checksum mismatches so far: https://github.com/dandi-compute/dandi-compute-global-logs/blob/checksum-mismatches/checksum-mismatches.tsv
-            Blobs copied more than once: https://github.com/dandi-compute/dandi-compute-global-logs/blob/blob-copy-repeats/blob-copy-repeats.tsv
-            Dashboard: https://github.com/dandi-compute/dandi-compute-global-logs/tree/backup-status
-            Partition spec: https://github.com/dandi-compute/dandi-compute-core/blob/main/src/dandi_compute_code/backup/partitions.json
-            Blobs no longer in the bucket, deleted from the mirror after 183 days: https://github.com/dandi-compute/dandi-compute-global-logs/blob/not-in-bucket/not-in-bucket.tsv
+          body: >-
+            ${{ steps.email.outputs.body || format('See the run: {0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
