@@ -39,7 +39,7 @@ name: Check backup
 #     alerts of https://github.com/dandi/backup-status, where the dashboard was pushed until December
 #     2026.
 #
-# The email (.github/scripts/compose_backup_report.py) gives a line per check with its mark and key
+# The email (dandi-compute-core's `dandicompute backup check-email`) gives a line per check with its mark and key
 # numbers, the subject the verdict, and details only of what failed or warned; the run's summary
 # keeps each check's full report.
 
@@ -160,7 +160,7 @@ jobs:
           FAILED_STATES='FAILED|OUT_OF_MEMORY|DEADLINE'
 
           report=$(mktemp)
-          # What the email is composed from (.github/scripts/compose_backup_report.py), one
+          # What the email is composed from (`dandicompute backup check-email`), one
           # tab-separated record a line.
           data=$(mktemp)
           printf 'window\t%s\n' "$WINDOW_HOURS" >> "$data"
@@ -431,7 +431,7 @@ jobs:
       - name: Count the blobs the blob backup copied
         id: growth
         run: |
-          # What the email is composed from (.github/scripts/compose_backup_report.py): tab-separated
+          # What the email is composed from (`dandicompute backup check-email`): tab-separated
           # records, and the ledger's report as dandicompute writes it.
           data=$(printf 'days\t%s' "$GROWTH_DAYS")
           ledger_report=""
@@ -618,7 +618,7 @@ jobs:
             delimiter="REPORT_$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
             printf 'data<<%s\n%s\n%s\n' "$delimiter" "$data" "$delimiter" >> "$GITHUB_OUTPUT"
           }
-          # What the email is composed from (.github/scripts/compose_backup_report.py), one
+          # What the email is composed from (`dandicompute backup check-email`), one
           # tab-separated record a line.
           data=""
           add_data() {
@@ -683,17 +683,41 @@ jobs:
     needs: [CheckEngaging, CheckBackupJobs, ReadBucketGrowth, CheckMirrorGrowth, CheckDeletions, CheckDashboard]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        id: python
+        with:
+          python-version: "3.13"
 
-      # A line per check with its mark and key numbers, then the details of what failed or warned.
-      # What the lines mean is in the README (Reading the Check backup email).
+      # The same cached environment as Delete failed runs and Refresh state: per commit of
+      # dandi-compute-core's main and per exact Python version (the venv links to that interpreter).
+      - name: Resolve dandi-compute-core
+        id: core
+        run: echo "sha=$(git ls-remote https://github.com/dandi-compute/dandi-compute-core refs/heads/main | cut -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the dandi-compute environment
+        id: environment
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/dandi-compute-env
+          key: dandi-compute-env-${{ runner.os }}-py${{ steps.python.outputs.python-version }}-${{ steps.core.outputs.sha }}
+          restore-keys: dandi-compute-env-${{ runner.os }}-py${{ steps.python.outputs.python-version }}-
+
+      - name: Install dandi-compute-core
+        if: ${{ steps.environment.outputs.cache-hit != 'true' }}
+        run: |
+          python -m venv ~/dandi-compute-env
+          ~/dandi-compute-env/bin/pip install --upgrade "dandi-compute-code @ git+https://github.com/dandi-compute/dandi-compute-core@${{ steps.core.outputs.sha }}"
+
+      # A line per check with its mark and key numbers, then the details of what failed or warned
+      # (`dandicompute backup check-email`). What the lines mean is in the README (Reading the Check
+      # backup email).
       - name: Compose the email
         id: email
         # The email still goes out, with a line pointing to the run, if this fails.
         continue-on-error: true
         env:
           NEEDS: ${{ toJSON(needs) }}
-        run: python3 .github/scripts/compose_backup_report.py
+        run: printf '%s' "$NEEDS" | ~/dandi-compute-env/bin/dandicompute backup check-email --output "$GITHUB_OUTPUT"
 
       - name: Send email notification on failure
         uses: dawidd6/action-send-mail@67ce3558d613188179559c61d3565140cf389968 # v22

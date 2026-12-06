@@ -149,7 +149,7 @@ The email goes out on every failed run, so at most once a day. See [Reading the 
 
 ### Reading the Check backup email
 
-[`.github/scripts/compose_backup_report.py`](.github/scripts/compose_backup_report.py) writes it from what the checks hand over; the run's summary keeps each check's full report. The subject is the verdict, such as `Backup check: 1 failed (Nonblobs), 2 warnings`. The body has a line per check, problems first, then details of the problems only:
+dandi-compute-core's `dandicompute backup check-email` writes it from what the checks hand over (see [its documentation](https://github.com/dandi-compute/dandi-compute-core/blob/main/docs/backup.md#the-check-backup-email)); the run's summary keeps each check's full report. The subject is the verdict, such as `Backup check: 1 failed (Nonblobs), 2 warnings`. The body has a line per check, problems first, then details of the problems only:
 
 ```
 ❌ Nonblobs: out of memory after 1 min (31818472) · 0 done
