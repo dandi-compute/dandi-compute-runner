@@ -46,9 +46,11 @@ name: Check backup
 on:
   workflow_dispatch:
   schedule:
-    # Late morning on the cluster, once the morning's dashboard and checksum jobs have been submitted.
-    # The blob backup started at 22:00 may still be running: its tasks run for up to 48 hours.
-    - cron: "37 16 * * *"
+    # 18:30 on the cluster in winter (EST; 19:30 in summer, since cron here is UTC), after the 18:00
+    # nonblobs job, which takes minutes, and the morning's dashboard and checksum jobs. The blob
+    # backup started at 22:00 the day before may still be running: its tasks run for up to 48 hours.
+    # GitHub often starts a scheduled run hours late, so this is the earliest it runs.
+    - cron: "30 23 * * *"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
