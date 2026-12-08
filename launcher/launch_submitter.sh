@@ -16,4 +16,6 @@
 source /etc/profile.d/modules.sh
 module load miniforge
 conda activate /orcd/data/dandi/001/environments/name-dandi+compute_env
-flock -n /orcd/data/dandi/001/dandi-compute/flocks/submitter.lock -c "/orcd/data/dandi/001/dandi-compute/runners/submitter/actions-runner/run.sh" || echo "$(date): lock held, skipping submit"
+# Without -n: a standby submitted before the running job's time limit (see
+# launcher/submit_submitter.sh) waits here for the old runner to end, then takes over at once.
+flock /orcd/data/dandi/001/dandi-compute/flocks/submitter.lock /orcd/data/dandi/001/dandi-compute/runners/submitter/actions-runner/run.sh
