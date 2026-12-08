@@ -18,7 +18,7 @@
 #                 for at most once an hour and kept in between.
 #   priority_all.txt     sprio for every pending job in the partitions this user's jobs queue in
 #                        (QUEUE_PARTITIONS), with its user: where this user's jobs, and the runner's
-#                        own job (dc-Compute-Submitter), rank among everyone's. Only this user's
+#                        own job (dc-Submitter), rank among everyone's. Only this user's
 #                        jobs keep their job ID.
 #   fairshare_all.txt    sshare for every user of this user's account (ACCOUNT) with any recent
 #                        usage, and this user. It changes slowly, so it too is asked for at most once

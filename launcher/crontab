@@ -13,7 +13,7 @@
 # The cron lock is its own, not the runner job's submitter.lock (see launcher/launch_submitter.sh).
 # Sharing it meant a runner job that started while cron held it for the check found it held and
 # exited at once, and the next one had to wait in the queue again.
-*/1 * * * * /bin/bash -l -c 'flock -n /orcd/data/dandi/001/dandi-compute/flocks/submitter-cron.lock -c "/orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/guarded-submit -n 0 -N dc-Compute-Submitter -- sbatch --output /dev/null --error=/dev/null /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/launch_submitter.sh" || echo "$(date): lock held, skipping submit"' > /dev/null 2>&1
+*/1 * * * * /bin/bash -l -c 'flock -n /orcd/data/dandi/001/dandi-compute/flocks/submitter-cron.lock -c "/orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/guarded-submit -n 0 -N dc-Submitter -- sbatch --output /dev/null --error=/dev/null /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/launch_submitter.sh" || echo "$(date): lock held, skipping submit"' > /dev/null 2>&1
 
 # Keep launcher/revive.sh running. revive is a Slurm job that reinstalls the crontab and chains the
 # next hour's run with `sbatch --begin`; because it runs on the cluster, not on the runner, it is the

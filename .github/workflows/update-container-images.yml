@@ -75,7 +75,7 @@ jobs:
           LOG_DIRECTORY=processing/derivatives/logs/dandicompute-images
           # Where each submission extracts the release its pull job runs the script of.
           RELEASES_DIRECTORY="$PWD/processing/dandicompute-images-releases"
-          JOB_NAME=dc-Compute-Image-Cache
+          JOB_NAME=dc-Image-Cache
 
           # The latest local tag is what new job capsules are formed against. Its files are read
           # with `git show`, since the shared checkout is on whatever tag the last capsule used.

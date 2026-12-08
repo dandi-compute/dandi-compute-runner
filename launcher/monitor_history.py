@@ -23,7 +23,7 @@ first. A line holds:
 - `queue`: per partition, from priority_all.txt: how many jobs are pending (`pending`), of how many
   users (`users`), how many of them are this user's (`mine`) and the rank of this user's highest
   priority job (`best_rank`, 1 being next in line)
-- `runner`: while the runner's own job (dc-Compute-Submitter) is pending, its `partition`, its
+- `runner`: while the runner's own job (dc-Submitter) is pending, its `partition`, its
   `priority` and its `rank` among the `of` jobs pending there, from priority_all.txt
 
 Keys a snapshot has no data for are left out: snapshots from before monitor.sh recorded priority.txt,
@@ -48,7 +48,7 @@ import sys
 RECORD_PATTERN = re.compile(r"^monitor/(\d{2})/(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})-[\w.-]+/(stdout|priority\.txt|fairshare\.txt|limits\.txt|priority_all\.txt|fairshare_all\.txt)$")
 NUMBER = re.compile(r"^-?\d+(\.\d+)?$")
 MEMORY = re.compile(r"^(\d+(?:\.\d+)?)([KMGTP]?)$", re.IGNORECASE)
-RUNNER_JOB_NAME = "dc-Compute-Submitter"
+RUNNER_JOB_NAME = "dc-Submitter"
 MEMORY_SCALE_GB = {"K": 1 / (1024 * 1024), "M": 1 / 1024, "G": 1, "T": 1024, "P": 1024 * 1024}
 
 
