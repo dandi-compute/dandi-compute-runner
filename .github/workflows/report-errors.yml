@@ -48,7 +48,7 @@ jobs:
         with:
           labels: mit,engaging,submitter
           token: ${{ secrets._GITHUB_API_KEY }}
-          # Long enough to ride out the runner's relaunch at its 12-hour time limit or a preemption.
+          # Long enough to ride out the runner's relaunch at its time limit or a preemption.
           wait-minutes: 60
 
   ReportErrors:

@@ -55,7 +55,7 @@ jobs:
       - name: Install the crontab if it is missing or out of date
         run: bash /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/install_crontab.sh
 
-  # Most outages are short: the runner is relaunched minutes after its 12-hour time limit or a
+  # Most outages are short: the runner is relaunched minutes after its time limit or a
   # preemption. So this fails the run, and with it sends the runner offline email, only once no run
   # of this workflow has reached the runner for OFFLINE_ALERT_HOURS.
   RunnerOfflineWatchdog:
