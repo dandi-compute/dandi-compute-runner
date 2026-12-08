@@ -16,9 +16,21 @@ first. A line holds:
 - `fairshare`: this user's fair-share factor, from sshare
 - `priority`: the lowest, median and highest priority of the pending jobs, from sprio, and the
   median of each part it adds up to
+- `fairshare_all`: where this user's fair-share factor stands among the other users of its account
+  with recent usage, from fairshare_all.txt: how many there are (`users`), the quartiles of their
+  factors (`min`, `p25`, `median`, `p75`, `max`), this user's own (`mine`) and the percentage of
+  them with a lower factor than this user's (`percentile`; 0 means everyone else ranks above)
+- `queue`: per partition, from priority_all.txt: how many jobs are pending (`pending`), of how many
+  users (`users`), how many of them are this user's (`mine`) and the rank of this user's highest
+  priority job (`best_rank`, 1 being next in line)
+- `runner`: while the runner's own job (DANDI-Compute-Submitter) is pending, its `partition`, its
+  `priority` and its `rank` among the `of` jobs pending there, from priority_all.txt
 
 Keys a snapshot has no data for are left out: snapshots from before monitor.sh recorded priority.txt,
-fairshare.txt and limits.txt have no `qos`, `fairshare` or `priority`. A pending job array counts as
+fairshare.txt and limits.txt have no `qos`, `fairshare` or `priority`. `fairshare_all`, `queue` and
+`runner` are also left out when the tables hold no other user's rows, as where the cluster's
+PrivateData setting hides other users, since a rank among this user's own jobs says nothing. Other
+users are pseudonyms there; those without a salt all read "other", so `users` counts them as one. A pending job array counts as
 one job. The squeue table is read by its header, so older formats with fewer columns read too.
 
 Written for the Python 3 of the login node as well as the jobs' environments, so only the standard
@@ -27,14 +39,16 @@ library, and nothing newer than Python 3.6.
 
 import argparse
 import json
+import os
 import re
 import statistics
 import subprocess
 import sys
 
-RECORD_PATTERN = re.compile(r"^monitor/(\d{2})/(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})-[\w.-]+/(stdout|priority\.txt|fairshare\.txt|limits\.txt)$")
+RECORD_PATTERN = re.compile(r"^monitor/(\d{2})/(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})-[\w.-]+/(stdout|priority\.txt|fairshare\.txt|limits\.txt|priority_all\.txt|fairshare_all\.txt)$")
 NUMBER = re.compile(r"^-?\d+(\.\d+)?$")
 MEMORY = re.compile(r"^(\d+(?:\.\d+)?)([KMGTP]?)$", re.IGNORECASE)
+RUNNER_JOB_NAME = "DANDI-Compute-Submitter"
 MEMORY_SCALE_GB = {"K": 1 / (1024 * 1024), "M": 1 / 1024, "G": 1, "T": 1024, "P": 1024 * 1024}
 
 
@@ -104,6 +118,58 @@ def pipe_tables(text):
     return tables
 
 
+def quantile(values, fraction):
+    """The quantile of sorted VALUES at FRACTION (0 to 1), interpolated linearly between neighbours."""
+    position = (len(values) - 1) * fraction
+    low = int(position)
+    high = min(low + 1, len(values) - 1)
+    return values[low] + (values[high] - values[low]) * (position - low)
+
+
+def fairshare_standing(rows, me):
+    """`fairshare_all`: this user's fair-share factor among the other users' in fairshare_all.txt."""
+    mine = next((float(row["FAIRSHARE"]) for row in rows if row.get("USER") == me and NUMBER.match(row.get("FAIRSHARE", ""))), None)
+    others = sorted(float(row["FAIRSHARE"]) for row in rows if row.get("USER") not in ("", me) and NUMBER.match(row.get("FAIRSHARE", "")))
+    if mine is None or not others:
+        return None
+    standing = {"users": len(others), "mine": mine, "percentile": round(100 * sum(value < mine for value in others) / len(others), 1)}
+    for key, fraction in (("min", 0), ("p25", 0.25), ("median", 0.5), ("p75", 0.75), ("max", 1)):
+        standing[key] = round(quantile(others, fraction), 6)
+    return standing
+
+
+def queue_standing(rows, my_jobs, runner_job):
+    """`queue` and `runner`: where this user's pending jobs rank in each partition of priority_all.txt.
+
+    A job's rank in a partition is one more than the number of jobs there with a higher priority.
+    """
+    rows = [row for row in rows if NUMBER.match(row.get("PRIORITY", "")) and row.get("PARTITION")]
+    if not any(row.get("JOBID") not in my_jobs for row in rows):
+        return None, None
+    by_partition = {}
+    for row in rows:
+        by_partition.setdefault(row["PARTITION"], []).append(row)
+    queue = {}
+    runner = None
+    for partition, members in sorted(by_partition.items()):
+        priorities = [float(row["PRIORITY"]) for row in members]
+
+        def rank(priority):
+            return 1 + sum(other > priority for other in priorities)
+
+        mine = [float(row["PRIORITY"]) for row in members if row.get("JOBID") in my_jobs]
+        entry = {"pending": len(members), "users": len({row.get("USER", "") for row in members}), "mine": len(mine)}
+        if mine:
+            entry["best_rank"] = rank(max(mine))
+        queue[partition] = entry
+        for row in members:
+            if runner_job and row.get("JOBID") == runner_job:
+                candidate = {"partition": partition, "priority": float(row["PRIORITY"]), "rank": rank(float(row["PRIORITY"])), "of": len(members)}
+                if runner is None or candidate["rank"] < runner["rank"]:
+                    runner = candidate
+    return queue, runner
+
+
 def jobs_of(table):
     jobs = []
     for row in table:
@@ -120,6 +186,8 @@ def jobs_of(table):
             reason = reason_cell.strip("()").split(",")[0].strip() or None
         jobs.append(
             {
+                "id": row.get("JOBID", ""),
+                "name": row.get("NAME", ""),
                 "partition": row.get("PARTITION", ""),
                 "state": state,
                 "cpu": cpus,
@@ -181,10 +249,27 @@ def summarize(time, files):
         if qos:
             line["qos"] = {name: rounded(totals) for name, totals in sorted(qos.items())}
 
+    me = os.environ.get("USER", "")
     for rows in pipe_tables(files.get("fairshare.txt"))[:1]:
         row = next((row for row in rows if row.get("USER")), rows[0] if rows else {})
+        me = row.get("USER") or me
         if NUMBER.match(row.get("FAIRSHARE", "")):
             line["fairshare"] = float(row["FAIRSHARE"])
+
+    for rows in pipe_tables(files.get("fairshare_all.txt"))[:1]:
+        standing = fairshare_standing(rows, me)
+        if standing:
+            line["fairshare_all"] = standing
+
+    for rows in pipe_tables(files.get("priority_all.txt"))[:1]:
+        # A pending job array is 28331361_[5-1000%10] in squeue and 28331361 in sprio.
+        my_jobs = {job["id"].split("_")[0] for job in jobs if job["id"]}
+        runner_job = next((job["id"].split("_")[0] for job in jobs if job["name"] == RUNNER_JOB_NAME and job["state"] == "PD"), None)
+        queue, runner = queue_standing(rows, my_jobs, runner_job)
+        if queue:
+            line["queue"] = queue
+        if runner:
+            line["runner"] = runner
 
     for rows in pipe_tables(files.get("priority.txt"))[:1]:
         priorities = [float(row["PRIORITY"]) for row in rows if NUMBER.match(row.get("PRIORITY", ""))]

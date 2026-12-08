@@ -8,7 +8,7 @@
 # kept wide enough for one. PRIORITY is the job's priority, and QOS the quality of service whose
 # limits hold it when its reason is one of the QOSMax... ones.
 #
-# Beside the output, in the record's own directory, go three tables the Status page of
+# Beside the output, in the record's own directory, go five tables the Status page of
 # dandi-compute-page reads. Each is "|"-separated with a header line, and a table that could not
 # be made is left out, with its command's error in {name}.stderr.
 #   priority.txt  sprio for this user's pending jobs: the weighted parts their priority adds up to
@@ -16,7 +16,18 @@
 #   limits.txt    the limits of the partitions the jobs run on and of every QOS this user's jobs
 #                 can run under, from scontrol and sacctmgr. They seldom change, so they are asked
 #                 for at most once an hour and kept in between.
-# Only this user's own jobs and shares are recorded; the limits are the cluster's configuration.
+#   priority_all.txt     sprio for every pending job in the partitions this user's jobs queue in
+#                        (QUEUE_PARTITIONS), with its user: where this user's jobs, and the runner's
+#                        own job (DANDI-Compute-Submitter), rank among everyone's
+#   fairshare_all.txt    sshare for every user of this user's account (ACCOUNT) with any recent
+#                        usage, and this user. It changes slowly, so it too is asked for at most once
+#                        an hour, and it is left out once the last copy is two hours old.
+# The cluster's PrivateData setting decides whether other users' jobs and shares can be seen at
+# all; where they cannot, those two tables hold this user's rows only, or are left out.
+# The global logs repository is public, so other users never appear by name: each is a pseudonym,
+# "u" and the start of a SHA-256 of a secret salt (SALT, made on first use, never committed) and
+# the user name, the same from one snapshot to the next, or "other" when there is no salt.
+# This user appears by name, as in fairshare.txt; the limits are the cluster's configuration.
 #
 # Run on its own it records itself; record.sh runs it again, recorded, for the snapshot.
 if [ -z "${DANDI_COMPUTE_RECORDED:-}" ]; then
@@ -26,8 +37,15 @@ fi
 set -uo pipefail
 
 PARTITIONS=(mit_normal mit_normal_gpu mit_preemptable)
-LIMITS_CACHE=${MONITOR_LIMITS_CACHE:-/orcd/data/dandi/001/dandi-compute/dandi-compute-global-logs/untracked/monitor-limits.txt}
+QUEUE_PARTITIONS=(mit_normal mit_preemptable)
+ACCOUNT=${MONITOR_ACCOUNT:-mit_general}
+UNTRACKED=/orcd/data/dandi/001/dandi-compute/dandi-compute-global-logs/untracked
+LIMITS_CACHE=${MONITOR_LIMITS_CACHE:-$UNTRACKED/monitor-limits.txt}
 LIMITS_MAX_AGE_MINUTES=60
+FAIRSHARE_ALL_CACHE=${MONITOR_FAIRSHARE_ALL_CACHE:-$UNTRACKED/monitor-fairshare-all.txt}
+FAIRSHARE_ALL_MAX_AGE_MINUTES=60
+FAIRSHARE_ALL_STALE_MINUTES=120
+SALT=${MONITOR_SALT:-$UNTRACKED/monitor-user-salt}
 ME="${USER:-$(id -un)}"
 
 squeue --me --format="%.30i %15P %40j %.2t %.10M %.6D %.2C %.10m %.10Q %10q %30R"
@@ -63,6 +81,68 @@ pending_priority() {
 table priority pending_priority
 
 table fairshare sshare -U -P -o Account,User,RawShares,NormShares,RawUsage,NormUsage,EffectvUsage,FairShare,LevelFS
+
+# The salt of the pseudonyms, made on first use and readable by this user only; empty without one.
+salt() {
+    if [ ! -s "$SALT" ]; then
+        (umask 077 && mkdir -p "$(dirname "$SALT")" && head -c 32 /dev/urandom | sha256sum | cut -c1-64 > "$SALT") 2> /dev/null
+    fi
+    cat "$SALT" 2> /dev/null
+}
+
+# Reads a "|"-separated table with a header line and replaces, in column COLUMN, every user but
+# this one by its pseudonym.
+pseudonymize() {
+    local column="$1" input key aliases
+    input=$(cat)
+    key=$(salt)
+    aliases=$(printf '%s\n' "$input" | awk -F'|' -v c="$column" -v me="$ME" 'NR > 1 && $c != "" && $c != me { print $c }' |
+        sort -u | while IFS= read -r user; do
+            if [ -n "$key" ]; then
+                printf '%s|u%s\n' "$user" "$(printf '%s:%s' "$key" "$user" | sha256sum | cut -c1-10)"
+            else
+                printf '%s|other\n' "$user"
+            fi
+        done)
+    awk -F'|' -v OFS='|' -v c="$column" -v me="$ME" '
+        FILENAME == ARGV[1] { if ($0 != "") alias[$1] = $2; next }
+        FNR > 1 && $c != "" && $c != me { $c = ($c in alias) ? alias[$c] : "other" }
+        { print }' <(printf '%s\n' "$aliases") <(printf '%s\n' "$input")
+}
+
+# sprio for every pending job in QUEUE_PARTITIONS, whoever's, a row per job and partition.
+queue_priority() {
+    local rows partitions
+    partitions=$(IFS=,; echo "${QUEUE_PARTITIONS[*]}")
+    rows=$(sprio -h -p "$partitions" -o "%i|%u|%r|%Y|%A|%F|%J|%P|%Q") || return
+    {
+        echo "JOBID|USER|PARTITION|PRIORITY|AGE|FAIRSHARE|JOBSIZE|PARTITION_FACTOR|QOS"
+        printf '%s\n' "$rows" | tr -d ' '
+    } | pseudonymize 2
+}
+table priority_all queue_priority
+
+# sshare for every user of ACCOUNT with any recent usage (RawUsage above 0), and this user; the
+# rows of the accounts themselves, and of the many users with no usage, are left out.
+account_fairshare() {
+    local rows
+    rows=$(sshare -a -A "$ACCOUNT" -P -o Account,User,NormShares,RawUsage,EffectvUsage,FairShare) || return
+    printf '%s\n' "$rows" | sed 's/^ *//' |
+        awk -F'|' -v me="$ME" 'NR == 1 { print; next } $2 != "" && ($2 == me || $4 + 0 > 0)' |
+        pseudonymize 2
+}
+
+refresh_fairshare_all() {
+    [ -s "$FAIRSHARE_ALL_CACHE" ] && [ -z "$(find "$FAIRSHARE_ALL_CACHE" -mmin +"$FAIRSHARE_ALL_MAX_AGE_MINUTES" 2> /dev/null)" ] && return 0
+    local fresh
+    fresh=$(account_fairshare 2> "$RECORD/fairshare_all.stderr") || return 0
+    [ "$(printf '%s\n' "$fresh" | grep -c .)" -gt 1 ] || return 0
+    mkdir -p "$(dirname "$FAIRSHARE_ALL_CACHE")" && printf '%s\n' "$fresh" > "$FAIRSHARE_ALL_CACHE"
+}
+refresh_fairshare_all
+[ -s "$RECORD/fairshare_all.stderr" ] || rm -f "$RECORD/fairshare_all.stderr"
+[ -s "$FAIRSHARE_ALL_CACHE" ] && [ -z "$(find "$FAIRSHARE_ALL_CACHE" -mmin +"$FAIRSHARE_ALL_STALE_MINUTES" 2> /dev/null)" ] &&
+    cp "$FAIRSHARE_ALL_CACHE" "$RECORD/fairshare_all.txt"
 
 # The partitions' own limits, and the QOS of the partitions and of this user's associations.
 cluster_limits() {
