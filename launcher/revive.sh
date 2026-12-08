@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=dc-revive
+#SBATCH --job-name=dc-rev
 #SBATCH --output=/orcd/data/dandi/001/dandi-compute/tmp/revive-logs/%x-%j.out
 #SBATCH --time=00:10:00
 #SBATCH --partition=mit_preemptable

@@ -13,18 +13,18 @@
 # The cron lock is its own, not the runner job's submitter.lock (see launcher/launch_submitter.sh).
 # Sharing it meant a runner job that started while cron held it for the check found it held and
 # exited at once, and the next one had to wait in the queue again.
-*/1 * * * * /bin/bash -l -c 'flock -n /orcd/data/dandi/001/dandi-compute/flocks/submitter-cron.lock -c "/orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/guarded-submit -n 0 -N dc-Submitter -- sbatch --output /dev/null --error=/dev/null /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/launch_submitter.sh" || echo "$(date): lock held, skipping submit"' > /dev/null 2>&1
+*/1 * * * * /bin/bash -l -c 'flock -n /orcd/data/dandi/001/dandi-compute/flocks/submitter-cron.lock -c "/orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/guarded-submit -n 0 -N dc-man -- sbatch --output /dev/null --error=/dev/null /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/launch_submitter.sh" || echo "$(date): lock held, skipping submit"' > /dev/null 2>&1
 
 # Keep launcher/revive.sh running. revive is a Slurm job that reinstalls the crontab and chains the
 # next hour's run with `sbatch --begin`; because it runs on the cluster, not on the runner, it is the
 # one thing that puts the crontab back after both the crontab and the runner are gone (the case the
 # Refresh crontab workflow cannot reach, as its reinstall step runs on the runner). That chain has no
-# restart of its own, so this reseeds it whenever no revive job is queued or running: -N dc-revive is the
+# restart of its own, so this reseeds it whenever no revive job is queued or running: -N dc-rev is the
 # same-name guard the submitter also uses, and -n 0 turns off guarded-submit's pending-job limit,
 # which the dispatch and backup arrays routinely exceed. While the crontab is gone this line is gone
 # too, so revive's own chain is what carries it through the outage; this line restarts the chain once
 # the crontab is back (or if the chain breaks while everything else is healthy). Its own lock.
-13 * * * * /bin/bash -l -c 'mkdir -p /orcd/data/dandi/001/dandi-compute/tmp/revive-logs; flock -n /orcd/data/dandi/001/dandi-compute/flocks/revive-cron.lock -c "/orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/guarded-submit -n 0 -N dc-revive -- sbatch /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/revive.sh" || echo "$(date): lock held, skipping revive submit"' > /dev/null 2>&1
+13 * * * * /bin/bash -l -c 'mkdir -p /orcd/data/dandi/001/dandi-compute/tmp/revive-logs; flock -n /orcd/data/dandi/001/dandi-compute/flocks/revive-cron.lock -c "/orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/guarded-submit -n 0 -N dc-rev -- sbatch /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/revive.sh" || echo "$(date): lock held, skipping revive submit"' > /dev/null 2>&1
 
 # A squeue snapshot every 5 minutes, recorded under monitor/ (see launcher/monitor.sh).
 */5 * * * * /bin/bash -l -c '/orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/monitor.sh' > /dev/null 2>&1

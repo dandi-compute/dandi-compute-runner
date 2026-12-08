@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=dc-Submitter
+#SBATCH --job-name=dc-man
 # Every workflow step on this runner runs inside this job, beside the runner itself and the
 # DataLad and duct of launcher/record.sh. Creating job capsules alone peaks above 500 MB.
 #SBATCH --mem=4GB
