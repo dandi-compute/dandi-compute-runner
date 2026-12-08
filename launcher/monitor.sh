@@ -18,7 +18,8 @@
 #                 for at most once an hour and kept in between.
 #   priority_all.txt     sprio for every pending job in the partitions this user's jobs queue in
 #                        (QUEUE_PARTITIONS), with its user: where this user's jobs, and the runner's
-#                        own job (DANDI-Compute-Submitter), rank among everyone's
+#                        own job (DANDI-Compute-Submitter), rank among everyone's. Only this user's
+#                        jobs keep their job ID.
 #   fairshare_all.txt    sshare for every user of this user's account (ACCOUNT) with any recent
 #                        usage, and this user. It changes slowly, so it too is asked for at most once
 #                        an hour, and it is left out once the last copy is two hours old.
@@ -115,21 +116,23 @@ queue_priority() {
     local rows partitions
     partitions=$(IFS=,; echo "${QUEUE_PARTITIONS[*]}")
     rows=$(sprio -h -p "$partitions" -o "%i|%u|%r|%Y|%A|%F|%J|%P|%Q") || return
+    # Other users' job IDs are left blank: anyone on the cluster could look one up and find its user.
     {
         echo "JOBID|USER|PARTITION|PRIORITY|AGE|FAIRSHARE|JOBSIZE|PARTITION_FACTOR|QOS"
-        printf '%s\n' "$rows" | tr -d ' '
+        printf '%s\n' "$rows" | tr -d ' ' | awk -F'|' -v OFS='|' -v me="$ME" '$2 != me { $1 = "" } { print }'
     } | pseudonymize 2
 }
 table priority_all queue_priority
 
 # sshare for every user of ACCOUNT with any recent usage (RawUsage above 0), and this user; the
-# rows of the accounts themselves, and of the many users with no usage, are left out.
+# rows of the accounts themselves, and of the many users with no usage, are left out. So is the
+# Account column, which could name another user's group.
 account_fairshare() {
     local rows
-    rows=$(sshare -a -A "$ACCOUNT" -P -o Account,User,NormShares,RawUsage,EffectvUsage,FairShare) || return
+    rows=$(sshare -a -A "$ACCOUNT" -P -o User,NormShares,RawUsage,EffectvUsage,FairShare) || return
     printf '%s\n' "$rows" | sed 's/^ *//' |
-        awk -F'|' -v me="$ME" 'NR == 1 { print; next } $2 != "" && ($2 == me || $4 + 0 > 0)' |
-        pseudonymize 2
+        awk -F'|' -v me="$ME" 'NR == 1 { print; next } $1 != "" && ($1 == me || $3 + 0 > 0)' |
+        pseudonymize 1
 }
 
 refresh_fairshare_all() {
