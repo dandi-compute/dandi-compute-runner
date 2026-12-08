@@ -390,7 +390,7 @@ section_backup_reproduce() {
     # on it (after waiting up to 15 minutes for it). --time keeps it to 12 hours, as before the blob
     # backup's tasks were given 48, so that it holds the lock over at most one nightly submission.
     job_id=$("${CRON_ENVIRONMENT[@]}" "$sbatch_path" --parsable --array="$REPRODUCE_TASK" \
-        --job-name=DANDI-Backup-Blobs-Diagnose --time=12:00:00 \
+        --job-name=dc-Backup-Blobs-Diagnose --time=12:00:00 \
         --output="$BACKUP_LOG_DIRECTORY/%x-%A_%a.log" --error="$BACKUP_LOG_DIRECTORY/%x-%A_%a.log" "$traced" 2>&1)
     local status=$?
     rm -f "$traced"
@@ -400,7 +400,7 @@ section_backup_reproduce() {
         return 0
     fi
     job_id="${job_id%%;*}"
-    log_file="$BACKUP_LOG_DIRECTORY/DANDI-Backup-Blobs-Diagnose-${job_id}_${REPRODUCE_TASK}.log"
+    log_file="$BACKUP_LOG_DIRECTORY/dc-Backup-Blobs-Diagnose-${job_id}_${REPRODUCE_TASK}.log"
 
     local waited=0 state="" running_since=""
     while [ "$waited" -lt "$REPRODUCE_WAIT_SECONDS" ]; do

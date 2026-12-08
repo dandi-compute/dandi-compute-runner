@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=DANDI-Cleanup-Misplaced-Blobs
+#SBATCH --job-name=dc-Cleanup-Misplaced-Blobs
 #SBATCH --partition mit_preemptable
 #SBATCH --requeue
 #SBATCH --mem=4GB

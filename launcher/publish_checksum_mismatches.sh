@@ -22,7 +22,7 @@
 # pushed until December 2026; the Check backup workflow reads the bucket's growth from it, and the
 # Status page of dandi-compute-page reads data/blob_heads.json.
 #
-# The DANDI-Verify-Checksums job (see launcher/backup.sh), and any `dandicompute backup verify-checksums`
+# The dc-Verify-Checksums job (see launcher/backup.sh), and any `dandicompute backup verify-checksums`
 # run by hand, appends to LEDGER every mirrored blob found not to match the bucket and what became
 # of it. This puts a copy of the ledger, passed through launcher/redact.sed, at
 # checksum-mismatches.tsv on the checksum-mismatches branch: a single branch, never deleted, unlike

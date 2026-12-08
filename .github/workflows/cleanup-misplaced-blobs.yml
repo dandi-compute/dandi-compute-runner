@@ -3,7 +3,7 @@ name: Cleanup misplaced blobs
 # Submits launcher/cleanup_misplaced_blobs.sh, which runs dandi-compute-core's
 # `dandicompute backup cleanup-misplaced-blobs` in a SLURM job of its own: a dry run, or with `apply`
 # the deletion of the blob directories left on a partition partitions.json does not assign them
-# to, once the assigned one holds a complete copy. Run it when DANDI-Verify-Blobs reports
+# to, once the assigned one holds a complete copy. Run it when dc-Verify-Blobs reports
 # [MISPLACED] heads, a dry run first. The cleanup takes hours, and the runner also processes the
 # queue, so this only submits the job and does not wait for it; the job records its output in the
 # global logs repository. Never scheduled.
@@ -47,7 +47,7 @@ jobs:
       - name: Submit cleanup-misplaced-blobs
         run: |
           SCRIPT=/orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/cleanup_misplaced_blobs.sh
-          JOB_NAME=DANDI-Cleanup-Misplaced-Blobs
+          JOB_NAME=dc-Cleanup-Misplaced-Blobs
           LOG_DIRECTORY=/orcd/data/dandi/001/backup/logs
           if [ "$APPLY" = "true" ]; then
             MODE="apply (deletes the misplaced copies the assigned partition holds completely)"

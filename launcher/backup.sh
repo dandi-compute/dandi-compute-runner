@@ -37,43 +37,43 @@ LOG_RETENTION_DAYS=30
 # SLURM fills in %x (job name), %A_%a (array job and task) and %j (job ID) itself.
 case "${1:-}" in
     blobs)
-        JOB_NAME=DANDI-Backup-Blobs
+        JOB_NAME=dc-Backup-Blobs
         SCRIPT=backup_blobs_batch_deployment.sh
         LOCK=backup_blobs_batch.lock
         LOG_NAME='%x-%A_%a.log'
         ;;
     nonblobs)
-        JOB_NAME=DANDI-Backup-Nonblobs
+        JOB_NAME=dc-Backup-Nonblobs
         SCRIPT=backup_nonblobs_deployment.sh
         LOCK=backup_nonblobs.lock
         LOG_NAME='%x-%j.log'
         ;;
     zarr)
-        JOB_NAME=DANDI-Backup-Zarr
+        JOB_NAME=dc-Backup-Zarr
         SCRIPT=backup_zarr_batch_deployment.sh
         LOCK=backup_zarr_batch.lock
         LOG_NAME='%x-%A_%a.log'
         ;;
     dashboard)
-        JOB_NAME=DANDI-Update-Backup-Dashboard
+        JOB_NAME=dc-Update-Backup-Dashboard
         SCRIPT=update_dashboard.sh
         LOCK=update_dashboard.lock
         LOG_NAME='%x-%j.log'
         ;;
     checksums)
-        JOB_NAME=DANDI-Verify-Checksums
+        JOB_NAME=dc-Verify-Checksums
         SCRIPT=verify_checksums_batch_deployment.sh
         LOCK=verify_checksums_batch.lock
         LOG_NAME='%x-%A_%a.log'
         ;;
     verify-blobs)
-        JOB_NAME=DANDI-Verify-Blobs
+        JOB_NAME=dc-Verify-Blobs
         SCRIPT=verify_blobs_backup_deployment.sh
         LOCK=verify_blobs_submit.lock
         LOG_NAME='%x-%j.log'
         ;;
     priority-blobs)
-        JOB_NAME=DANDI-Backup-Priority-Blobs
+        JOB_NAME=dc-Backup-Priority-Blobs
         SCRIPT=backup_priority_blobs_deployment.sh
         # Not backup_priority_blobs.lock, which the job itself holds while it runs: on that one,
         # this submission would fail, rather than be skipped by guarded-submit, while a job runs.

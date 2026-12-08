@@ -8,17 +8,17 @@ name: Check backup
 #
 #   - Check backup jobs reads `sacct` on the cluster for the backup jobs of the last day. It fails
 #     when one was not submitted at all, or a task of one failed, and shows the end of that task's
-#     log. A task of DANDI-Verify-Checksums that finds a mirrored blob not matching the bucket
+#     log. A task of dc-Verify-Checksums that finds a mirrored blob not matching the bucket
 #     deletes that copy, for the next blob backup to copy afresh, and exits 3. Such a task is told
 #     apart from other failures by that exit code, and each blob it deleted is read from the
-#     `[MISMATCH DELETED]` lines of its log. DANDI-Verify-Blobs fails when a blob head has
+#     `[MISMATCH DELETED]` lines of its log. dc-Verify-Blobs fails when a blob head has
 #     directories on a partition the backup's partitions.json does not assign it to, or none
 #     on the one it does; its log then has [MISPLACED] or [MISSING] lines, which tell such a
 #     failure apart from one of the check itself, since both exit 1. It deletes nothing: the blob
 #     backup fills a missing head, and the Cleanup misplaced blobs workflow (dandicompute backup
 #     cleanup-misplaced-blobs) deletes the copies left elsewhere.
 #   - Check mirror growth counts the blobs the blob backup copied in the last GROWTH_DAYS days, from
-#     the "cp s3://dandiarchive/blobs/..." line s5cmd writes to a DANDI-Backup-Blobs task's log for
+#     the "cp s3://dandiarchive/blobs/..." line s5cmd writes to a dc-Backup-Blobs task's log for
 #     each blob it copies. It fails when none was copied while
 #     the bucket gained blobs, which catches a backup that stops copying without any task failing.
 #     How many the bucket gained, Read bucket growth takes from the history of the backup's dashboard,
@@ -102,8 +102,8 @@ jobs:
       mismatches: ${{ steps.jobs.outputs.mismatches }}
     env:
       # The names launcher/backup.sh gives the jobs the crontab submits every day
-      # (DANDI-Backup-Priority-Blobs every 4 hours).
-      JOBS: DANDI-Backup-Blobs DANDI-Backup-Nonblobs DANDI-Update-Backup-Dashboard DANDI-Verify-Checksums DANDI-Verify-Blobs DANDI-Backup-Priority-Blobs
+      # (dc-Backup-Priority-Blobs every 4 hours).
+      JOBS: dc-Backup-Blobs dc-Backup-Nonblobs dc-Update-Backup-Dashboard dc-Verify-Checksums dc-Verify-Blobs dc-Backup-Priority-Blobs
       LOG_DIRECTORY: /orcd/data/dandi/001/backup/logs
       REDACT_SCRIPT: /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/redact.sed
       WINDOW_HOURS: 24
@@ -120,12 +120,12 @@ jobs:
       TASKS_LISTED: 100
       # A task of this job exits with this code (as sacct writes it) when it deleted mirrored blobs
       # that do not match the bucket and had no other problem (see `dandicompute backup verify-checksums`).
-      CHECKSUM_JOB: DANDI-Verify-Checksums
+      CHECKSUM_JOB: dc-Verify-Checksums
       CHECKSUM_MISMATCH_EXIT: "3:0"
       # How many deleted blobs are named.
       MISMATCHES_SHOWN: 50
       # A failure of this job means misplaced or missing blob heads, which need a hand.
-      PLACEMENT_JOB: DANDI-Verify-Blobs
+      PLACEMENT_JOB: dc-Verify-Blobs
 
     steps:
       - name: Check the backup jobs of the last day
@@ -418,7 +418,7 @@ jobs:
       LOG_DIRECTORY: /orcd/data/dandi/001/backup/logs
       # launcher/backup.sh names each task's log ${BLOB_JOB}-<array job>_<task>.log, at most one array job
       # a day, and none while the previous one, whose tasks run for up to 48 hours, is still running.
-      BLOB_JOB: DANDI-Backup-Blobs
+      BLOB_JOB: dc-Backup-Blobs
       # How many blobs copied more than once are named, of each kind.
       REPEATS_SHOWN: 20
       # Where the copies of blobs copied before go, for launcher/publish_checksum_mismatches.sh to publish.
@@ -645,7 +645,7 @@ jobs:
             add_data updated "$updated" 1 "$STALE_DAYS"
             echo "::error title=Dashboard not updated::The backup dashboard was last updated at ${updated:-never}, more than ${STALE_DAYS} days ago."
             report="The backup dashboard was last updated at ${updated:-never}, more than ${STALE_DAYS} days ago. The dashboard job
-          (DANDI-Update-Backup-Dashboard) writes it every morning, and launcher/publish_checksum_mismatches.sh backup-status
+          (dc-Update-Backup-Dashboard) writes it every morning, and launcher/publish_checksum_mismatches.sh backup-status
           publishes it every hour."
           else
             report="The backup dashboard was last updated at ${updated}."
