@@ -36,11 +36,11 @@ The repository is kept public to allow anyone to see the runtime logs of the sub
 
    That file is the only copy of the crontab. It replaces the whole user crontab, including the backup jobs it also lists. It is reinstalled automatically (see [Keeping the crontab installed](#keeping-the-crontab-installed)), so change the file rather than the live crontab.
 
-The runner itself runs as a 12-hour Slurm job on `mit_preemptable` with 4 GB of memory ([`launcher/launch_submitter.sh`](launcher/launch_submitter.sh)). Every step of the workflows on this runner runs inside that job and shares its memory with the runner and with the DataLad and duct that record the step. A step that goes over it is killed with exit code 137. A change to the job's resources takes effect when the runner is next relaunched. To apply one sooner, cancel the `DANDI-Compute-Submitter` job while no workflow is running on it, and cron resubmits it within a minute.
+The runner itself runs as a Slurm job of up to 2 days (at least 12 hours, when a maintenance reservation is near) on `mit_preemptable` with 4 GB of memory ([`launcher/launch_submitter.sh`](launcher/launch_submitter.sh)). Every step of the workflows on this runner runs inside that job and shares its memory with the runner and with the DataLad and duct that record the step. A step that goes over it is killed with exit code 137. A change to the job's resources takes effect when the runner is next relaunched. To apply one sooner, cancel the `DANDI-Compute-Submitter` job while no workflow is running on it, and cron resubmits it within a minute.
 
 ## Keeping the crontab installed
 
-The cluster's periodic cleanup can wipe the user crontab on the login node. That stops every entry in it, including the one that relaunches the runner (which runs as a 12-hour Slurm job), so the runner goes offline at its next time limit and the cluster triggers stop.
+The cluster's periodic cleanup can wipe the user crontab on the login node. That stops every entry in it, including the one that relaunches the runner (which runs as a Slurm job of up to 2 days), so the runner goes offline at its next time limit and the cluster triggers stop.
 
 ```
 source /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/install_crontab.sh
@@ -55,7 +55,7 @@ If both the crontab and the runner are gone, reinstall the crontab by hand from 
 
 ## When the runner is offline
 
-The runner is usually offline only briefly, between the end of its 12-hour Slurm job (or a preemption) and the relaunch, so an offline runner is not treated as a failure and sends no email until it has lasted 3 days.
+The runner is usually offline only briefly, between the end of its Slurm job at its time limit (or a preemption) and the relaunch, so an offline runner is not treated as a failure and sends no email until it has lasted 3 days.
 
 - Workflows that run unattended (Process AIND Queue, Create job capsules, Update container images, Clean work directory and Refresh crontab) start with a GitHub-hosted **Check runner is online** job ([`.github/actions/check-runner`](.github/actions/check-runner/action.yml)). While the runner is offline, it skips the self-hosted job and the run still succeeds, with a notice saying so. Create job capsules, Update container images and Clean work directory first wait up to 60 minutes for the runner to come back. Process AIND Queue does not wait, since the login node dispatches it again 15 minutes later while there is work. Skipped work is not retried until the workflow's next run.
 - Workflows that are only started by hand (Archive jobs, Cleanup misplaced blobs, Prepare AIND test job, Update codebase) have no check. While the runner is offline, their job waits for it in GitHub's queue and runs once the runner is back. GitHub fails a self-hosted job that has waited about a day.
