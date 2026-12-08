@@ -10,7 +10,10 @@
 # pending jobs of this user, which the job capsules waiting on priority and the throttled tasks of
 # DANDI-Verify-Checksums reach on their own. With it, the runner reached its 12-hour limit at 09:08
 # on 2026-11-10 and was not relaunched, and with the runner went the Refresh crontab workflow.
-*/1 * * * * /bin/bash -l -c 'flock -n /orcd/data/dandi/001/dandi-compute/flocks/submitter.lock -c "/orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/guarded-submit -n 0 -N DANDI-Compute-Submitter -- sbatch --output /dev/null --error=/dev/null /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/launch_submitter.sh" || echo "$(date): lock held, skipping submit"' > /dev/null 2>&1
+# The cron lock is its own, not the runner job's submitter.lock (see launcher/launch_submitter.sh).
+# Sharing it meant a runner job that started while cron held it for the check found it held and
+# exited at once, and the next one had to wait in the queue again.
+*/1 * * * * /bin/bash -l -c 'flock -n /orcd/data/dandi/001/dandi-compute/flocks/submitter-cron.lock -c "/orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/guarded-submit -n 0 -N DANDI-Compute-Submitter -- sbatch --output /dev/null --error=/dev/null /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/launch_submitter.sh" || echo "$(date): lock held, skipping submit"' > /dev/null 2>&1
 
 # A squeue snapshot every 5 minutes, recorded under monitor/ (see launcher/monitor.sh).
 */5 * * * * /bin/bash -l -c '/orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/monitor.sh' > /dev/null 2>&1
