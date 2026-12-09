@@ -710,6 +710,13 @@ jobs:
           python -m venv ~/dandi-compute-env
           ~/dandi-compute-env/bin/pip install --upgrade "dandi-compute-code @ git+https://github.com/dandi-compute/dandi-compute-core@${{ steps.core.outputs.sha }}"
 
+      # The archive refuses a DANDI CLI older than its minimum. The environment is cached, and a cache
+      # restored from an earlier commit keeps the dandi it was built with, since pip upgrades only the
+      # core itself. On 2026-12-09 the archive began requiring 0.85.0 and this environment still had
+      # 0.82.0, so every Refresh state run failed. dandi is therefore upgraded on every run.
+      - name: Upgrade the DANDI CLI
+        run: ~/dandi-compute-env/bin/pip install --upgrade dandi
+
       # A line per check with its mark and key numbers, then the details of what failed or warned
       # (`dandicompute backup check-email`). What the lines mean is in the README (Reading the Check
       # backup email).
