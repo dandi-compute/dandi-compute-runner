@@ -66,6 +66,15 @@ jobs:
             fi
           done
 
+      # The crontab is read from launcher/crontab only when it is installed, so a pull that changes it
+      # changes nothing until the next Refresh crontab run that reaches the runner. After #143 was
+      # pulled at 16:38 on 2026-12-08, the old crontab, with its old -N guard for the submitter and
+      # without #142's revive line, stayed installed until that workflow's run at 01:09 the next day.
+      # install_crontab.sh leaves a crontab that already matches the file alone.
+      - name: Install the crontab
+        if: ${{ contains(env.DIRECTORIES, 'dandi-compute-runner') }}
+        run: bash /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/install_crontab.sh
+
       # launcher/record.sh records every step with DataLad and duct from this environment, and
       # falls back to plain git while it is missing.
       - name: Provision DataLad environment

@@ -4,7 +4,8 @@
 #
 # The cluster's periodic cleanup can wipe the user crontab, which stops every cron entry in it,
 # including the one that relaunches the runner. revive.sh and the Refresh crontab workflow both
-# call this to put it back.
+# call this to put it back. The Update codebase workflow calls it after each pull, so a change to the
+# crontab takes effect with the scripts it calls.
 #
 # crontab is PAM-blocked on compute nodes and cron only runs where the tab is installed, so the
 # install has to happen on the login node over ssh. The command must be an argument to ssh itself;
