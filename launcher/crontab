@@ -55,6 +55,10 @@
 # copying. It deletes a mirrored blob that does not match the bucket, for the next blob backup to copy
 # afresh, and exits 3, which that workflow emails about on its own.
 0 22 * * * /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/backup.sh blobs > /dev/null 2>&1
+# Keep each partition at 90% (`dandicompute backup evict`). It writes the plan that keeps the largest, oldest,
+# least accessed blobs off the mirror, and on a partition over 92% deletes them until it is at 90%. It runs
+# at 20:00, so the plan is fresh when the 22:00 blob array starts, and takes an hour or two.
+0 20 * * * /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/backup.sh evict > /dev/null 2>&1
 #0 19 * * 0,3 /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/backup.sh zarr > /dev/null 2>&1  # Zarr was disabled in May 2026
 0 18 * * * /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/backup.sh nonblobs > /dev/null 2>&1
 0 6 * * * /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/backup.sh dashboard > /dev/null 2>&1
@@ -90,3 +94,6 @@
 # Likewise the backup's dashboard, which the 06:00 dashboard job writes to /orcd/data/dandi/001/backup/status/,
 # to the backup-status branch, which carries on the history of https://github.com/dandi/backup-status.
 7 * * * * /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/publish_checksum_mismatches.sh backup-status > /dev/null 2>&1
+# Likewise the latest eviction plan and the ledger of evicted blobs, which the 20:00 eviction job writes beside
+# the other ledgers, to the evictions branch.
+27 * * * * /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/publish_checksum_mismatches.sh evictions > /dev/null 2>&1
