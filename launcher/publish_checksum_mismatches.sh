@@ -3,7 +3,7 @@
 # publish_checksum_mismatches.sh - keep the ledger of checksum mismatches of the S3 backup on the
 # checksum-mismatches branch of the global logs repository.
 #
-# Usage: publish_checksum_mismatches.sh [not-in-bucket|blob-copy-repeats|backup-status]
+# Usage: publish_checksum_mismatches.sh [not-in-bucket|blob-copy-repeats|backup-status|evictions]
 #
 # With `not-in-bucket`, it publishes instead the record of mirrored blobs no longer in the bucket,
 # which the same job keeps (each is deleted from the mirror 183 days after it was first found
@@ -21,6 +21,10 @@
 # That branch carries on the history of https://github.com/dandi/backup-status, where the dashboard was
 # pushed until December 2026; the Check backup workflow reads the bucket's growth from it, and the
 # Status page of dandi-compute-page reads data/blob_heads.json.
+#
+# With `evictions`, it publishes what the eviction job (`dandicompute backup evict`) keeps off the mirror to
+# the evictions branch: eviction_plan.tsv, the blobs of the latest plan to evict or never copy, and
+# evicted.tsv, every blob it deleted and when. The plan is rewritten every day.
 #
 # The dc-Verify-Checksums job (see launcher/backup.sh), and any `dandicompute backup verify-checksums`
 # run by hand, appends to LEDGER every mirrored blob found not to match the bucket and what became
@@ -65,7 +69,15 @@ case "${1:-}" in
         BRANCH=backup-status
         DESCRIPTION="backup dashboard"
         ;;
-    *) echo "Unknown record '$1'; the others besides the default are 'not-in-bucket', 'blob-copy-repeats' and 'backup-status'." >&2; exit 2 ;;
+    evictions)
+        SOURCE_DIRECTORY=/orcd/data/dandi/001/backup
+        SOURCE_FILES=(eviction_plan.tsv evicted.tsv)
+        BRANCH=evictions
+        # What the commit message counts: the blobs deleted so far.
+        FILE=evicted.tsv
+        DESCRIPTION="blob evictions"
+        ;;
+    *) echo "Unknown record '$1'; the others besides the default are 'not-in-bucket', 'blob-copy-repeats', 'backup-status' and 'evictions'." >&2; exit 2 ;;
 esac
 PUBLISHED="$LOG_REPOSITORY/untracked/$BRANCH.published"
 # This script's own worktree of the shared checkout, and its own lock, so it never waits on the

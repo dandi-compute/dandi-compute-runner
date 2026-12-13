@@ -94,3 +94,6 @@
 # Likewise the backup's dashboard, which the 06:00 dashboard job writes to /orcd/data/dandi/001/backup/status/,
 # to the backup-status branch, which carries on the history of https://github.com/dandi/backup-status.
 7 * * * * /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/publish_checksum_mismatches.sh backup-status > /dev/null 2>&1
+# Likewise the latest eviction plan and the ledger of evicted blobs, which the 20:00 eviction job writes beside
+# the other ledgers, to the evictions branch.
+27 * * * * /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/publish_checksum_mismatches.sh evictions > /dev/null 2>&1
