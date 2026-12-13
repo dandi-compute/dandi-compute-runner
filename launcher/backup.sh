@@ -2,7 +2,7 @@
 #
 # backup.sh - submit one of the S3 backup jobs of dandi-compute-core (`dandicompute backup`).
 #
-# Usage: backup.sh blobs|nonblobs|zarr|dashboard|checksums|verify-blobs|priority-blobs
+# Usage: backup.sh blobs|nonblobs|zarr|dashboard|checksums|verify-blobs|priority-blobs|evict
 #
 # Run by the crontab on the login node. The jobs mirror the DANDI S3 bucket onto the project
 # partitions, from which every job capsule reads its input, and write the dashboard that
@@ -10,7 +10,8 @@
 # against the bucket, and `verify-blobs` checks that each blob head's directories are on the
 # partition the backup's partitions.json assigns it, and only there. `priority-blobs` copies the blobs
 # of assets qualifying for the AIND ephys pipeline that no partition holds yet, so their job capsules
-# do not wait the up to two days the blob array takes to reach them. Their SLURM scripts are those
+# do not wait the up to two days the blob array takes to reach them. `evict` keeps each partition at
+# 90% by deleting its least used blobs, and writes the plan that keeps them off the mirror. Their SLURM scripts are those
 # of the dandi-compute-core checkout, in src/dandi_compute_code/backup/slurm/, and they run
 # `dandicompute backup ...` from the shared environment the Update codebase workflow installs it in.
 #
@@ -80,8 +81,15 @@ case "${1:-}" in
         LOCK=backup_priority_blobs_submit.lock
         LOG_NAME='%x-%j.log'
         ;;
+    evict)
+        JOB_NAME=dc-Evict-Blobs
+        SCRIPT=evict_blobs_deployment.sh
+        # Not evict_blobs.lock, which the job itself holds while it runs.
+        LOCK=evict_blobs_submit.lock
+        LOG_NAME='%x-%j.log'
+        ;;
     *)
-        echo "usage: $0 blobs|nonblobs|zarr|dashboard|checksums|verify-blobs|priority-blobs" >&2
+        echo "usage: $0 blobs|nonblobs|zarr|dashboard|checksums|verify-blobs|priority-blobs|evict" >&2
         exit 2
         ;;
 esac
