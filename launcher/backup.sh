@@ -11,7 +11,7 @@
 # partition the backup's partitions.json assigns it, and only there. `priority-blobs` copies the blobs
 # of assets qualifying for the AIND ephys pipeline that no partition holds yet, so their job capsules
 # do not wait the up to two days the blob array takes to reach them. `evict` keeps each partition at
-# 90% by deleting its least used blobs, and writes the plan that keeps them off the mirror. Their SLURM scripts are those
+# 90% by deleting its largest, oldest, least accessed blobs, and writes the plan that keeps them off the mirror. Their SLURM scripts are those
 # of the dandi-compute-core checkout, in src/dandi_compute_code/backup/slurm/, and they run
 # `dandicompute backup ...` from the shared environment the Update codebase workflow installs it in.
 #
