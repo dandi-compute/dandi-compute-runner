@@ -23,6 +23,10 @@
 #   fairshare_all.txt    sshare for every user of this user's account (ACCOUNT) with any recent
 #                        usage, and this user. It changes slowly, so it too is asked for at most once
 #                        an hour, and it is left out once the last copy is two hours old.
+#   reservations.txt     the cluster's reservations (scontrol show reservation), such as a
+#                        maintenance window that holds every pending job: name, state, start, end,
+#                        duration, partition, nodes and flags. Unlike the others it is kept when it
+#                        is the header alone, which means there are no reservations.
 # The cluster's PrivateData setting decides whether other users' jobs and shares can be seen at
 # all; where they cannot, those two tables hold this user's rows only, or are left out.
 # The global logs repository is public, so other users never appear by name: each is a pseudonym,
@@ -49,7 +53,7 @@ FAIRSHARE_ALL_STALE_MINUTES=120
 SALT=${MONITOR_SALT:-$UNTRACKED/monitor-user-salt}
 ME="${USER:-$(id -un)}"
 
-squeue --me --format="%.30i %15P %40j %.2t %.10M %.6D %.2C %.10m %.10Q %10q %30R"
+squeue --me --format="%.30i %15P %40j %.2t %.10M %.6D %.2C %.10m %.10Q %10q %R"
 status=$?
 
 # DANDI_COMPUTE_RECORD_DIRECTORY is the record's own directory (see launcher/record.sh). Without
@@ -82,6 +86,39 @@ pending_priority() {
 table priority pending_priority
 
 table fairshare sshare -U -P -o Account,User,RawShares,NormShares,RawUsage,NormUsage,EffectvUsage,FairShare,LevelFS
+
+# The cluster's reservations, a row each; the header alone when scontrol says there are none, which
+# some versions report with a non-zero exit status. The users and accounts a reservation is for are
+# left out, as they could name other users.
+cluster_reservations() {
+    local output
+    if ! output=$(scontrol -o show reservation 2>&1) || ! printf '%s\n' "$output" | grep -q 'ReservationName='; then
+        if printf '%s\n' "$output" | grep -qi 'no reservations'; then
+            echo "NAME|STATE|STARTTIME|ENDTIME|DURATION|PARTITION|NODECNT|NODES|FLAGS"
+            return 0
+        fi
+        printf '%s\n' "$output" >&2
+        return 1
+    fi
+    echo "NAME|STATE|STARTTIME|ENDTIME|DURATION|PARTITION|NODECNT|NODES|FLAGS"
+    local line pair pairs
+    while IFS= read -r line; do
+        # Read into an array rather than split unquoted, so that Nodes=node[1-4] is not a glob.
+        read -ra pairs <<< "$line"
+        local -A field=()
+        for pair in "${pairs[@]}"; do
+            field["${pair%%=*}"]="${pair#*=}"
+        done
+        echo "${field[ReservationName]:-}|${field[State]:-}|${field[StartTime]:-}|${field[EndTime]:-}|${field[Duration]:-}|${field[PartitionName]:-}|${field[NodeCnt]:-}|${field[Nodes]:-}|${field[Flags]:-}"
+        unset field
+    done < <(printf '%s\n' "$output" | grep 'ReservationName=')
+}
+reservations_errors=$(mktemp)
+if reservations=$(cluster_reservations 2> "$reservations_errors"); then
+    printf '%s\n' "$reservations" > "$RECORD/reservations.txt"
+fi
+[ -s "$reservations_errors" ] && cp "$reservations_errors" "$RECORD/reservations.stderr"
+rm -f "$reservations_errors"
 
 # The salt of the pseudonyms, made on first use and readable by this user only; empty without one.
 salt() {

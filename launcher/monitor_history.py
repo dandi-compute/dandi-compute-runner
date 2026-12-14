@@ -97,6 +97,10 @@ def squeue_table(text):
             index += 1
         spans.append((start, index))
     labels = lines[0].split()
+    # NODELIST(REASON) is last and a pending reason can hold spaces ("(ReqNodeNotAvail, Reserved
+    # for maintenance)"), so whatever runs past its start is that one column.
+    if len(spans) > len(labels) > 0 and labels[-1].startswith("NODELIST"):
+        spans = spans[: len(labels) - 1] + [(spans[len(labels) - 1][0], spans[-1][1])]
     if len(spans) != len(labels):
         return None
     return [{label: line[start:end].strip() for label, (start, end) in zip(labels, spans)} for line in lines[1:]]
