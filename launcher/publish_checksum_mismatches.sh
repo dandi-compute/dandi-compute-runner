@@ -17,7 +17,8 @@
 #
 # With `backup-status`, it publishes the backup's dashboard instead, which the dashboard job
 # (`dandicompute backup dashboard`) writes every morning to /orcd/data/dandi/001/backup/status/: its
-# README.md and data/disk.json, data/content.json and data/blob_heads.json, to the backup-status branch.
+# README.md and data/disk.json, data/content.json and data/blob_heads.json, to the backup-status branch,
+# with data/checksums.json (the checksum coverage of each blob head) once the dashboard writes it.
 # That branch carries on the history of https://github.com/dandi/backup-status, where the dashboard was
 # pushed until December 2026; the Check backup workflow reads the bucket's growth from it, and the
 # Status page of dandi-compute-page reads data/blob_heads.json.
@@ -49,6 +50,8 @@ DESCRIPTION="checksum mismatches"
 # A directory to publish instead of LEDGER, and the files of it to publish, by their path in it.
 SOURCE_DIRECTORY=""
 SOURCE_FILES=()
+# Files of SOURCE_DIRECTORY published when they are there, which do not hold back the others when not.
+OPTIONAL_FILES=()
 case "${1:-}" in
     "") ;;
     not-in-bucket)
@@ -66,6 +69,7 @@ case "${1:-}" in
     backup-status)
         SOURCE_DIRECTORY=/orcd/data/dandi/001/backup/status
         SOURCE_FILES=(README.md data/disk.json data/content.json data/blob_heads.json)
+        OPTIONAL_FILES=(data/checksums.json)
         BRANCH=backup-status
         DESCRIPTION="backup dashboard"
         ;;
@@ -105,6 +109,11 @@ if [ -n "$SOURCE_DIRECTORY" ]; then
     done
     for path in "${SOURCE_FILES[@]}"; do
         stage "$SOURCE_DIRECTORY/$path" "$path" || exit 1
+    done
+    for path in "${OPTIONAL_FILES[@]}"; do
+        if [ -f "$SOURCE_DIRECTORY/$path" ]; then
+            stage "$SOURCE_DIRECTORY/$path" "$path" && SOURCE_FILES+=("$path") || exit 1
+        fi
     done
 else
     [ -f "$LEDGER" ] || exit 0
