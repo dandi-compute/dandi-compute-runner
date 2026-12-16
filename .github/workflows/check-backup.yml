@@ -674,6 +674,14 @@ jobs:
             fi
           done < <(jq -r '.data as $d | range($d.Partition | length) | [($d.Partition[.] | tostring), $d["Size (Used / Total)"][.]] | @tsv' data/disk.json)
 
+          # The total checksum coverage of the blob mirror, for the email's Checksums line. It only
+          # informs: a head with no checksum run lately is a warning there, not a failure here.
+          if [ -f data/checksums.json ] && checksums=$(jq -c '.total' data/checksums.json); then
+            add_data checksums "$checksums"
+            report="${report}
+          Checksum coverage: ${checksums}"
+          fi
+
           write_report "$report"
           exit "$failed"
 
