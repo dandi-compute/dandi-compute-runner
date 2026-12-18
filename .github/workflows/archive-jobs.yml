@@ -85,10 +85,12 @@ jobs:
         working-directory: /orcd/data/dandi/001/dandi-compute
         run: pip install -U dandi
 
-      # Copy first, then prune. Copy deletes nothing. If it fails, `-e` ends the step before prune
-      # runs, so nothing leaves 001697. Prune deletes from 001697 only the capsules whose every
-      # asset it confirms identical in 001873; any it cannot confirm stay in 001697.
+      # Copy first, then prune. Copy deletes nothing. Prune deletes from 001697 only the capsules
+      # whose every asset it confirms identical in 001873; any it cannot confirm stay in 001697.
+      # So prune still runs after a copy that failed for some capsules, and the capsules that did
+      # copy leave 001697. The run still fails, since the copy step failed.
       - name: Copy jobs to the failed runs archive
+        id: copy
         working-directory: /orcd/data/dandi/001/dandi-compute
         env:
           JOB_IDS: ${{ needs.CheckJobIds.outputs.job_ids }}
@@ -107,6 +109,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Prune copied jobs from the job capsules
+        if: ${{ !cancelled() && steps.copy.conclusion != 'skipped' }}
         working-directory: /orcd/data/dandi/001/dandi-compute
         env:
           JOB_IDS: ${{ needs.CheckJobIds.outputs.job_ids }}
