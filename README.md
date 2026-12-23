@@ -224,13 +224,14 @@ The IDs are checked on a GitHub-hosted runner before anything runs on the cluste
 
 ## How to delete failed runs (manual)
 
-Use the [Delete failed runs](https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/delete-failed-runs.yml) workflow dispatch. It runs `dandicompute archive delete`, which deletes from the failed runs archive (001873) and nothing else. Select either one capsule by its `job` ID, or every capsule of one pipeline version with `version` and `pipeline` together. A version must always be paired with its pipeline, so one version number cannot clobber the capsules of every pipeline that shares it. Like Refresh state, it runs on a GitHub-hosted runner with the same cached environment. It only previews by default: the run's summary lists the capsules that would be deleted along with the provenance of each (job ID, status, source asset, pipeline, exact version, params, config and codebase), and nothing is deleted until you dispatch it again with `preview` cleared. Refresh state runs after it, so the archive's `jobs.tsv` drops the deleted capsules.
+Use the [Delete failed runs](https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/delete-failed-runs.yml) workflow dispatch. It runs `dandicompute archive delete`, which deletes from the failed runs archive (001873) and nothing else. Select either capsules by their `job` IDs, separated by commas, or every capsule of one pipeline version with `version` and `pipeline` together. A version must always be paired with its pipeline, so one version number cannot clobber the capsules of every pipeline that shares it. Like Refresh state, it runs on a GitHub-hosted runner with the same cached environment. Every capsule given to `job` must be `pending`, so it never ran and holds no logs or outputs. If any is not, the run fails, names each one with its status and deletes nothing, unless `force` is ticked. An ID that is no longer in 001873 is skipped. It only previews by default: the run's summary lists the capsules that would be deleted along with the provenance of each (job ID, status, source asset, pipeline, exact version, params, config and codebase), and nothing is deleted until you dispatch it again with `preview` cleared. Refresh state runs after it, so the archive's `jobs.tsv` drops the deleted capsules.
 
 | Input | Description | Default |
 |---|---|---|
-| `job` | Job ID of the one capsule to delete, such as `job-260916a1b2c3`. Leave `version` empty and `pipeline` as `none` with it. | _(none)_ |
+| `job` | Job IDs of the capsules to delete, separated by commas, such as `260916a1b2c3,260917d4e5f6-2`. All must be pending unless `force` is ticked. Leave `version` empty and `pipeline` as `none` with it. | _(none)_ |
 | `version` | Pipeline version whose capsules are deleted, with or without the leading `v`. A version without build metadata, such as `v1.3.0`, also selects its builds, such as `v1.3.0+b268fd2`. Requires `pipeline`. | _(none)_ |
 | `pipeline` | The pipeline whose capsules of `version` are deleted (`aind+ephys` or `lfp`). Required with `version`. | `none` |
+| `force` | Delete the capsules of `job` even if they are not pending, with their logs and outputs. | `false` |
 | `preview` | Only list the capsules that would be deleted, with the provenance of each. | `true` |
 
 ## SLURM limits
