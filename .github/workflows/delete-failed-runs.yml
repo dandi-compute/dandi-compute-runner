@@ -1,41 +1,18 @@
 name: Delete failed runs
 
-# Deletes capsules by job ID, or every capsule of one pipeline's version, from the failed runs
-# archive Dandiset (001873) through `dandicompute archive delete`. It reads only from DANDI and
-# deletes only on DANDI, so it runs on a GitHub-hosted runner and never needs the cluster or the
-# self-hosted runner. Refresh state runs after it, which drops the deleted capsules from the
-# archive's jobs.tsv.
+# Permanently deletes capsules by job ID from the failed runs archive Dandiset (001873) through
+# `dandicompute archive delete`, which deletes nothing if any of them is not pending. It reads only
+# from DANDI and deletes only on DANDI, so it runs on a GitHub-hosted runner and never needs the
+# cluster or the self-hosted runner. Refresh state runs after it, which drops the deleted capsules
+# from the archive's jobs.tsv.
 
 on:
   workflow_dispatch:
     inputs:
-      job:
-        description: "Job IDs of the capsules to delete, separated by commas, such as `260916a1b2c3,260917d4e5f6-2`. All must be pending, or nothing is deleted. Leave `version` and `pipeline` alone with it."
-        required: false
+      job_ids:
+        description: "Bare job IDs of the capsules to permanently delete, separated by commas, without the `job-` prefix (e.g. `2606245831f8,260624041e54-2`). All must be pending, or nothing is deleted."
+        required: true
         type: string
-      version:
-        description: "Pipeline version whose capsules are deleted, such as `v1.3.0`. A version without build metadata also selects its builds, such as `v1.3.0+b268fd2`. Requires `pipeline`."
-        required: false
-        type: string
-      pipeline:
-        description: "The pipeline whose capsules of `version` are deleted. Required with `version`."
-        required: true
-        type: choice
-        default: none
-        options:
-          - none
-          - aind+ephys
-          - lfp
-      force:
-        description: "Delete the capsules of `job` even if they are not pending. This also deletes their logs and outputs."
-        required: true
-        type: boolean
-        default: false
-      preview:
-        description: "Only list the capsules that would be deleted, with the provenance of each. Clear it to delete them."
-        required: true
-        type: boolean
-        default: true
 
 permissions:
   contents: read
@@ -55,6 +32,14 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check job IDs
+        id: check
+        uses: ./.github/actions/check-job-ids
+        with:
+          job_ids: ${{ inputs.job_ids }}
+
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         id: python
         with:
@@ -87,50 +72,23 @@ jobs:
       - name: Upgrade the DANDI CLI
         run: ~/dandi-compute-env/bin/pip install --upgrade dandi
 
-      - name: ${{ inputs.preview && 'Preview failed runs to delete' || 'Delete failed runs' }}
+      - name: Delete failed runs
         shell: bash
         env:
-          JOB: ${{ inputs.job }}
-          VERSION: ${{ inputs.version }}
-          PIPELINE: ${{ inputs.pipeline }}
-          FORCE: ${{ inputs.force }}
-          PREVIEW: ${{ inputs.preview }}
+          JOB_IDS: ${{ steps.check.outputs.job_ids }}
         run: |
           source ~/dandi-compute-env/bin/activate
-          if [ -n "$JOB" ]; then
-            if [ -n "$VERSION" ] || [ "$PIPELINE" != "none" ]; then
-              echo "::error::Leave \`version\` empty and \`pipeline\` as \`none\` when deleting by \`job\` ($JOB)."
-              exit 1
-            fi
-            ARGS=(--job "$JOB")
-            if [ "$FORCE" = "true" ]; then
-              ARGS+=(--force)
-            fi
-          else
-            if [ -z "$VERSION" ] || [ "$PIPELINE" = "none" ]; then
-              echo "::error::Provide \`job\` IDs, or both a \`version\` and its \`pipeline\`. A version alone would clobber every pipeline sharing it."
-              exit 1
-            fi
-            ARGS=(--version "$VERSION" --pipeline "$PIPELINE")
-          fi
-          if [ "$PREVIEW" = "true" ]; then
-            ARGS+=(--preview)
-          fi
-          dandicompute archive delete "${ARGS[@]}" | tee "$RUNNER_TEMP/delete.txt"
+          dandicompute archive delete --job "$JOB_IDS" | tee "$RUNNER_TEMP/delete.txt"
           # A real run also prints the progress table of every `dandi delete` call, which pushed the
           # first one past the 1 MB step summary limit. The step log keeps all of it; the summary
           # keeps only the command's closing report, which starts at the line
           # counting the capsules, or at the one before it that lists the job IDs not found.
-          sed -n '/^\(Skipped .* job ID\|\(Deleted\|Would delete\|No \).* job capsules\?\)/,$p' "$RUNNER_TEMP/delete.txt" > "$RUNNER_TEMP/report.txt"
+          sed -n '/^\(Skipped .* job ID\|\(Deleted\|No \).* job capsules\?\)/,$p' "$RUNNER_TEMP/delete.txt" > "$RUNNER_TEMP/report.txt"
           if [ ! -s "$RUNNER_TEMP/report.txt" ]; then
             tail -c 200000 "$RUNNER_TEMP/delete.txt" > "$RUNNER_TEMP/report.txt"
           fi
           {
-            if [ "$PREVIEW" = "true" ]; then
-              echo "### Preview: nothing was deleted"
-            else
-              echo "### Deleted from the failed runs archive"
-            fi
+            echo "### Deleted from the failed runs archive (001873)"
             echo '```'
             head -c 900000 "$RUNNER_TEMP/report.txt"
             if [ "$(wc -c < "$RUNNER_TEMP/report.txt")" -gt 900000 ]; then

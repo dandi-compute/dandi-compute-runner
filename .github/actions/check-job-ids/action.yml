@@ -1,0 +1,53 @@
+name: Check job IDs
+description: >
+  Checks a pasted list of bare job IDs before anything acts on it, so a bad entry fails the run
+  with a message naming it.
+
+inputs:
+  job_ids:
+    description: "Bare job IDs separated by commas, without the `job-` prefix."
+    required: true
+
+outputs:
+  job_ids:
+    description: "The same job IDs without spaces or surrounding backticks."
+    value: ${{ steps.check.outputs.job_ids }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Check job IDs
+      id: check
+      shell: bash
+      env:
+        JOB_IDS: ${{ inputs.job_ids }}
+      run: |
+        # Only whitespace and surrounding backticks are dropped: a `job-` prefix or a pasted
+        # `dandicompute archive ... --job ...` command is rejected, not stripped.
+        JOB_IDS=$(printf '%s' "$JOB_IDS" | tr '\r\n' '  ' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/^`+//; s/`+$//; s/^[[:space:]]+//; s/[[:space:]]+$//')
+        if [ -z "$JOB_IDS" ]; then
+          echo "::error::\`job_ids\` is empty. Give the bare job IDs, separated by commas (e.g. \`2606245831f8,260624041e54-2\`)."
+          exit 1
+        fi
+        IDS=()
+        INVALID=()
+        IFS=',' read -ra ENTRIES <<< "$JOB_IDS"
+        for ENTRY in "${ENTRIES[@]}"; do
+          ENTRY="${ENTRY#"${ENTRY%%[![:space:]]*}"}"
+          ENTRY="${ENTRY%"${ENTRY##*[![:space:]]}"}"
+          if [[ "$ENTRY" =~ ^[0-9a-f]{12}(-[0-9]+)?$ ]]; then
+            IDS+=("$ENTRY")
+          elif [ -z "$ENTRY" ]; then
+            INVALID+=("(empty entry)")
+          else
+            INVALID+=("$ENTRY")
+          fi
+        done
+        if [ ${#INVALID[@]} -gt 0 ]; then
+          printf -v LISTED '`%s`, ' "${INVALID[@]}"
+          echo "::error::\`job_ids\` must hold only bare job IDs separated by commas, without the \`job-\` prefix (e.g. \`2606245831f8,260624041e54-2\`), but these entries are not: ${LISTED%, }."
+          exit 1
+        fi
+        JOB_IDS=$(IFS=','; printf '%s' "${IDS[*]}")
+        echo "Job IDs: $JOB_IDS"
+        echo "job_ids=$JOB_IDS" >> "$GITHUB_OUTPUT"
