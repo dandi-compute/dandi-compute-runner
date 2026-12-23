@@ -31,41 +31,13 @@ jobs:
     outputs:
       job_ids: ${{ steps.check.outputs.job_ids }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
       - name: Check job IDs
         id: check
-        shell: bash
-        env:
-          JOB_IDS: ${{ inputs.job_ids }}
-        run: |
-          # Only whitespace and surrounding backticks are dropped: a `job-` prefix or a pasted
-          # `dandicompute archive ... --job ...` command is rejected, not stripped.
-          JOB_IDS=$(printf '%s' "$JOB_IDS" | tr '\r\n' '  ' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/^`+//; s/`+$//; s/^[[:space:]]+//; s/[[:space:]]+$//')
-          if [ -z "$JOB_IDS" ]; then
-            echo "::error::\`job_ids\` is empty. Give the bare job IDs to archive, separated by commas (e.g. \`2606245831f8,260624041e54-2\`)."
-            exit 1
-          fi
-          IDS=()
-          INVALID=()
-          IFS=',' read -ra ENTRIES <<< "$JOB_IDS"
-          for ENTRY in "${ENTRIES[@]}"; do
-            ENTRY="${ENTRY#"${ENTRY%%[![:space:]]*}"}"
-            ENTRY="${ENTRY%"${ENTRY##*[![:space:]]}"}"
-            if [[ "$ENTRY" =~ ^[0-9a-f]{12}(-[0-9]+)?$ ]]; then
-              IDS+=("$ENTRY")
-            elif [ -z "$ENTRY" ]; then
-              INVALID+=("(empty entry)")
-            else
-              INVALID+=("$ENTRY")
-            fi
-          done
-          if [ ${#INVALID[@]} -gt 0 ]; then
-            printf -v LISTED '`%s`, ' "${INVALID[@]}"
-            echo "::error::\`job_ids\` must hold only bare job IDs separated by commas, without the \`job-\` prefix (e.g. \`2606245831f8,260624041e54-2\`), but these entries are not: ${LISTED%, }."
-            exit 1
-          fi
-          JOB_IDS=$(IFS=','; printf '%s' "${IDS[*]}")
-          echo "Job IDs to archive: $JOB_IDS"
-          echo "job_ids=$JOB_IDS" >> "$GITHUB_OUTPUT"
+        uses: ./.github/actions/check-job-ids
+        with:
+          job_ids: ${{ inputs.job_ids }}
 
   ArchiveJob:
     name: Archive job
