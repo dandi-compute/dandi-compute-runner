@@ -1,6 +1,6 @@
 name: Delete failed runs
 
-# Deletes one capsule by job ID, or every capsule of one pipeline's version, from the failed runs
+# Deletes capsules by job ID, or every capsule of one pipeline's version, from the failed runs
 # archive Dandiset (001873) through `dandicompute archive delete`. It reads only from DANDI and
 # deletes only on DANDI, so it runs on a GitHub-hosted runner and never needs the cluster or the
 # self-hosted runner. Refresh state runs after it, which drops the deleted capsules from the
@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       job:
-        description: "Job ID of the one capsule to delete, such as `job-260916a1b2c3`. Leave `version` and `pipeline` alone with it."
+        description: "Job IDs of the capsules to delete, separated by commas, such as `260916a1b2c3,260917d4e5f6-2`. All must be pending, or nothing is deleted. Leave `version` and `pipeline` alone with it."
         required: false
         type: string
       version:
@@ -26,6 +26,11 @@ on:
           - none
           - aind+ephys
           - lfp
+      force:
+        description: "Delete the capsules of `job` even if they are not pending. This also deletes their logs and outputs."
+        required: true
+        type: boolean
+        default: false
       preview:
         description: "Only list the capsules that would be deleted, with the provenance of each. Clear it to delete them."
         required: true
@@ -88,6 +93,7 @@ jobs:
           JOB: ${{ inputs.job }}
           VERSION: ${{ inputs.version }}
           PIPELINE: ${{ inputs.pipeline }}
+          FORCE: ${{ inputs.force }}
           PREVIEW: ${{ inputs.preview }}
         run: |
           source ~/dandi-compute-env/bin/activate
@@ -97,9 +103,12 @@ jobs:
               exit 1
             fi
             ARGS=(--job "$JOB")
+            if [ "$FORCE" = "true" ]; then
+              ARGS+=(--force)
+            fi
           else
             if [ -z "$VERSION" ] || [ "$PIPELINE" = "none" ]; then
-              echo "::error::Provide a \`job\` ID, or both a \`version\` and its \`pipeline\`. A version alone would clobber every pipeline sharing it."
+              echo "::error::Provide \`job\` IDs, or both a \`version\` and its \`pipeline\`. A version alone would clobber every pipeline sharing it."
               exit 1
             fi
             ARGS=(--version "$VERSION" --pipeline "$PIPELINE")
@@ -110,8 +119,9 @@ jobs:
           dandicompute archive delete "${ARGS[@]}" | tee "$RUNNER_TEMP/delete.txt"
           # A real run also prints the progress table of every `dandi delete` call, which pushed the
           # first one past the 1 MB step summary limit. The step log keeps all of it; the summary
-          # keeps only the command's closing report, which starts at the line counting the capsules.
-          sed -n '/^\(Deleted\|Would delete\|No \).* job capsules\?/,$p' "$RUNNER_TEMP/delete.txt" > "$RUNNER_TEMP/report.txt"
+          # keeps only the command's closing report, which starts at the line
+          # counting the capsules, or at the one before it that lists the job IDs not found.
+          sed -n '/^\(Skipped .* job ID\|\(Deleted\|Would delete\|No \).* job capsules\?\)/,$p' "$RUNNER_TEMP/delete.txt" > "$RUNNER_TEMP/report.txt"
           if [ ! -s "$RUNNER_TEMP/report.txt" ]; then
             tail -c 200000 "$RUNNER_TEMP/delete.txt" > "$RUNNER_TEMP/report.txt"
           fi
