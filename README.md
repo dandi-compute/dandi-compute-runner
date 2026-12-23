@@ -224,11 +224,11 @@ The IDs are checked on a GitHub-hosted runner before anything runs on the cluste
 
 ## How to delete failed runs (manual)
 
-Use the [Delete failed runs](https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/delete-failed-runs.yml) workflow dispatch. It runs `dandicompute archive delete --job <ids>`, which permanently deletes those job capsules from the failed runs archive (001873) and nothing else. There is no preview, and a deletion cannot be undone. Its one input, `job_ids`, is required and takes the same list as Archive jobs, checked the same way.
+Use the [Delete failed runs](https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/delete-failed-runs.yml) workflow dispatch. It runs `dandicompute archive delete --job <ids>`, which permanently deletes those job capsules from the failed runs archive (001873) and nothing else. There is no preview, and a deletion cannot be undone. Its `job_ids` input is required and takes the same list as Archive jobs, checked the same way.
 
-Every capsule must be `pending`, so it never ran and holds no logs or outputs. If any is not, the run fails, names each one with its status and deletes nothing. An ID that is not in 001873 is skipped and listed in the run's summary. The workflow runs on a GitHub-hosted runner with the same cached environment as Refresh state, which runs after it so that the archive's `jobs.tsv` drops the deleted capsules.
+Every capsule must be `pending`, so it never ran and holds no logs or outputs. If any is not, the run fails, names each one with its status and deletes nothing. Checking `force`, which is off by default, adds `--force` and deletes every listed capsule whatever its status, logs and outputs included. An ID that is not in 001873 is skipped and listed in the run's summary. The workflow runs on a GitHub-hosted runner with the same cached environment as Refresh state, which runs after it so that the archive's `jobs.tsv` drops the deleted capsules.
 
-To preview a deletion, to delete capsules that are not pending, or to delete every capsule of one pipeline version, run `dandicompute archive delete` by hand with `--preview`, `--force`, or `--version` and `--pipeline`.
+To preview a deletion, or to delete every capsule of one pipeline version, run `dandicompute archive delete` by hand with `--preview`, or `--version` and `--pipeline`.
 
 ## SLURM limits
 

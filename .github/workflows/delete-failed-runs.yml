@@ -1,18 +1,23 @@
 name: Delete failed runs
 
 # Permanently deletes capsules by job ID from the failed runs archive Dandiset (001873) through
-# `dandicompute archive delete`, which deletes nothing if any of them is not pending. It reads only
-# from DANDI and deletes only on DANDI, so it runs on a GitHub-hosted runner and never needs the
-# cluster or the self-hosted runner. Refresh state runs after it, which drops the deleted capsules
-# from the archive's jobs.tsv.
+# `dandicompute archive delete`, which deletes nothing if any of them is not pending, unless `force`
+# is checked. It reads only from DANDI and deletes only on DANDI, so it runs on a GitHub-hosted
+# runner and never needs the cluster or the self-hosted runner. Refresh state runs after it, which
+# drops the deleted capsules from the archive's jobs.tsv.
 
 on:
   workflow_dispatch:
     inputs:
       job_ids:
-        description: "Bare job IDs of the capsules to permanently delete, separated by commas, without the `job-` prefix (e.g. `2606245831f8,260624041e54-2`). All must be pending, or nothing is deleted."
+        description: "Bare job IDs of the capsules to permanently delete, separated by commas, without the `job-` prefix (e.g. `2606245831f8,260624041e54-2`). All must be pending, or nothing is deleted, unless `force` is checked."
         required: true
         type: string
+      force:
+        description: "Delete the capsules whatever their status, including those holding logs or outputs. This cannot be undone."
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -76,9 +81,14 @@ jobs:
         shell: bash
         env:
           JOB_IDS: ${{ steps.check.outputs.job_ids }}
+          FORCE: ${{ inputs.force }}
         run: |
           source ~/dandi-compute-env/bin/activate
-          dandicompute archive delete --job "$JOB_IDS" | tee "$RUNNER_TEMP/delete.txt"
+          options=(--job "$JOB_IDS")
+          if [ "$FORCE" = "true" ]; then
+            options+=(--force)
+          fi
+          dandicompute archive delete "${options[@]}" | tee "$RUNNER_TEMP/delete.txt"
           # A real run also prints the progress table of every `dandi delete` call, which pushed the
           # first one past the 1 MB step summary limit. The step log keeps all of it; the summary
           # keeps only the command's closing report, which starts at the line
