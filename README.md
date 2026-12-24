@@ -58,8 +58,8 @@ If the crontab, the runner and revive's chain are all gone at once, reinstall th
 
 The runner is usually offline only briefly, between the end of its Slurm job at its time limit (or a preemption) and the relaunch, so an offline runner is not treated as a failure and sends no email until it has lasted 3 days.
 
-- Workflows that run unattended (Process AIND Queue, Create job capsules, Update container images, Clean work directory and Refresh crontab) start with a GitHub-hosted **Check runner is online** job ([`.github/actions/check-runner`](.github/actions/check-runner/action.yml)). While the runner is offline, it skips the self-hosted job and the run still succeeds, with a notice saying so. Create job capsules, Update container images and Clean work directory first wait up to 60 minutes for the runner to come back. Process AIND Queue does not wait, since the login node dispatches it again 15 minutes later while there is work. Skipped work is not retried until the workflow's next run.
-- Workflows that are only started by hand (Archive jobs, Cleanup misplaced blobs, Prepare AIND test job, Update codebase) have no check. While the runner is offline, their job waits for it in GitHub's queue and runs once the runner is back. GitHub fails a self-hosted job that has waited about a day.
+- Workflows that run unattended (Dispatch job capsules, Create job capsules, Update container images, Clean work directory and Refresh crontab) start with a GitHub-hosted **Check runner is online** job ([`.github/actions/check-runner`](.github/actions/check-runner/action.yml)). While the runner is offline, it skips the self-hosted job and the run still succeeds, with a notice saying so. Create job capsules, Update container images and Clean work directory first wait up to 60 minutes for the runner to come back. Dispatch job capsules does not wait, since the login node starts it again 15 minutes later while there is work. Skipped work is not retried until the workflow's next run.
+- Workflows that are only started by hand (Archive jobs, Cleanup misplaced blobs, Create job capsule, Update codebase) have no check. While the runner is offline, their job waits for it in GitHub's queue and runs once the runner is back. GitHub fails a self-hosted job that has waited about a day.
 - Only [Refresh crontab](https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/refresh-crontab.yml) reports an outage. When it finds the runner offline, its **Runner offline watchdog** job looks for the newest run of Refresh crontab that got onto the runner. If there is none from the last 72 hours (`OFFLINE_ALERT_HOURS`), the watchdog fails and the runner offline email goes out, at most once a day. GitHub's own email about the failed run comes on every run of Refresh crontab until the runner is back.
 
 ## Global logs
@@ -243,13 +243,19 @@ mit_preemptable|cpu=1024,gres/gpu=4,mem=4T
 
 
 
-## How to process the queue (manual)
+## How to dispatch job capsules (manual)
 
-Use the [Process queue](https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/process-queue.yml) workflow dispatch.
+Use the [Dispatch job capsules](https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/process-queue.yml) workflow dispatch. It submits the job capsules that are waiting to run. The login node starts it every 15 minutes while there are any (see [Triggering workflows from the cluster](#triggering-workflows-from-the-cluster)).
 
 | Input | Description | Default |
 |---|---|---|
-| `test` | Run in test mode (the temporary submission directory will not be deleted). | `false` |
+| `keep_task_directories` | For debugging: keep each array task's working directory on the cluster after its capsule succeeds. | `false` |
+
+`keep_task_directories` is not a dry run: the capsules are dispatched for real. Each array task works in `processing/dc-dispatch-<pipeline>-<timestamp>/task-<array job>-<task>/`, which holds the copy of the capsule's `code/` that it downloaded and the marker that claims the capsule. Normally a task deletes that directory once its capsule succeeds, and a task that fails keeps it. Results and logs are written elsewhere and are kept either way. Nothing removes the kept directories on its own. To remove those of finished dispatches at least a day old, run this from a cluster shell:
+
+```bash
+dandicompute clean --dispatch --base /orcd/data/dandi/001/dandi-compute
+```
 
 
 
@@ -259,7 +265,7 @@ The workflows that do recurring work have no GitHub schedule. A cron on the logi
 
 | Workflow | Cron | Started when |
 |---|---|---|
-| [Process AIND Queue](https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/process-queue.yml) | every 15 minutes, [`dispatch_github_action_cron.sh`](launcher/dispatch_github_action_cron.sh) | `dandicompute jobs pending` finds job capsules waiting to be submitted |
+| [Dispatch job capsules](https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/process-queue.yml) | every 15 minutes, [`dispatch_github_action_cron.sh`](launcher/dispatch_github_action_cron.sh) | `dandicompute jobs pending` finds job capsules waiting to be submitted |
 | [Create job capsules](https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/prepare-queue.yml) | daily at midnight (login node time), [`create_github_action_cron.sh`](launcher/create_github_action_cron.sh) | `dandicompute jobs creatable` finds qualifying assets without a job capsule |
 
 Both go through [`launcher/trigger_github_action_cron.sh`](launcher/trigger_github_action_cron.sh). It skips when many jobs are held for maintenance, and fails loudly (rather than skipping) when the check itself fails.
@@ -271,6 +277,31 @@ Use the [Create job capsules](https://github.com/dandi-compute/dandi-compute-run
 | Input | Description | Default |
 |---|---|---|
 | `limit` | Maximum number of job capsules to create per pipeline and parameter set. Creation gives each asset a capsule for every parameter set (one per spike sorter for `aind+ephys`) before the next asset, so this is a limit on assets. | `5` |
+
+## How to create one job capsule (manual)
+
+Use the [Create job capsule](https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/create-job-capsule.yml) workflow dispatch. It creates the job capsule of one asset for one pipeline and parameter set, against the latest pipeline version on the cluster.
+
+| Input | Description | Default |
+|---|---|---|
+| `content_id` | Content ID of the asset on DANDI, a UUID. Required. | |
+| `pipeline` | `aind+ephys` or `lfp`. | `aind+ephys` |
+| `params` | A parameter set the pipeline is configured with: `default`, `dartsort` or `lupin` for `aind+ephys`, `default` for `lfp`. | `default` |
+| `config` | Registered configuration key. Not used by `lfp`. | `default` |
+
+- An asset that already has a capsule for that pipeline, parameter set and config is skipped, whatever its pipeline version. The run then succeeds with a warning, and its summary says why nothing was created.
+- The asset is not checked against the pipeline's list of qualifying assets.
+- The daily limit on new `lfp` capsules does not hold the run back. The capsule still counts towards that limit for the Create job capsules runs of the same day.
+- The run only creates the capsule. The next Dispatch job capsules run submits it, once the pipeline's previous dispatch has finished.
+
+To try the workflow, use the test asset, `048d1ee9-83b7-491f-8f02-1ca615b1d455`. Its capsule is a real one and is dispatched like any other.
+
+To choose the `aind+ephys` pipeline version, to name the asset by its Dandiset and path, or to submit the job at once, run `dandicompute prepare aind` from a cluster shell with `DANDI_API_KEY` set. `--version` is required. The asset is named by `--id`, or by `--dandiset` and `--dandipath`, and `--submit` submits the job once it is prepared.
+
+```bash
+cd /orcd/data/dandi/001/dandi-compute
+dandicompute prepare aind --base /orcd/data/dandi/001/dandi-compute --id <content-id> --version <pipeline-version>
+```
 
 ## The AIND Nextflow environment
 
@@ -300,21 +331,3 @@ To do the same by hand from a cluster shell, run the script where it sits in the
 cd /orcd/data/dandi/001/dandi-compute
 sbatch --mem=32GB --cpus-per-task=8 --partition=mit_preemptable --requeue --time=01:00:00 --wrap "source /etc/profile.d/modules.sh && module load apptainer && bash aind-ephys-pipeline/scripts/pull_pipeline_images.sh --cache $PWD/work/apptainer_cache --tag 1.5.0"
 ```
-
-## How to prepare a specific AIND job (manual)
-
-To prepare one specific asset, run `dandicompute prepare aind` from a cluster shell with `DANDI_API_KEY` set. Name the asset by `--id`, or by `--dandiset` and `--dandipath`. `--version` is required, `--params` and `--config` default to `default`, and `--submit` submits the job once it is prepared.
-
-```bash
-cd /orcd/data/dandi/001/dandi-compute
-dandicompute prepare aind --base /orcd/data/dandi/001/dandi-compute --id <content-id> --version <pipeline-version>
-```
-
-### Prepare AIND test job
-
-The [Prepare AIND test job](https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/prepare-aind-test.yml) workflow prepares the job capsule for the test asset.
-
-| Input | Description | Default |
-|---|---|---|
-| `config` | Registered configuration key. | `default` |
-| `params` | Parameters key. | `default` |
