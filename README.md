@@ -59,7 +59,7 @@ If the crontab, the runner and revive's chain are all gone at once, reinstall th
 The runner is usually offline only briefly, between the end of its Slurm job at its time limit (or a preemption) and the relaunch, so an offline runner is not treated as a failure and sends no email until it has lasted 3 days.
 
 - Workflows that run unattended (Dispatch job capsules, Create job capsules, Update container images, Clean work directory and Refresh crontab) start with a GitHub-hosted **Check runner is online** job ([`.github/actions/check-runner`](.github/actions/check-runner/action.yml)). While the runner is offline, it skips the self-hosted job and the run still succeeds, with a notice saying so. Create job capsules, Update container images and Clean work directory first wait up to 60 minutes for the runner to come back. Dispatch job capsules does not wait, since the login node starts it again 15 minutes later while there is work. Skipped work is not retried until the workflow's next run.
-- Workflows that are only started by hand (Archive jobs, Cleanup misplaced blobs, Create job capsule, Update codebase) have no check. While the runner is offline, their job waits for it in GitHub's queue and runs once the runner is back. GitHub fails a self-hosted job that has waited about a day.
+- Workflows that are only started by hand (Archive jobs, Cleanup misplaced blobs, Create one job capsule, Update codebase) have no check. While the runner is offline, their job waits for it in GitHub's queue and runs once the runner is back. GitHub fails a self-hosted job that has waited about a day.
 - Only [Refresh crontab](https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/refresh-crontab.yml) reports an outage. When it finds the runner offline, its **Runner offline watchdog** job looks for the newest run of Refresh crontab that got onto the runner. If there is none from the last 72 hours (`OFFLINE_ALERT_HOURS`), the watchdog fails and the runner offline email goes out, at most once a day. GitHub's own email about the failed run comes on every run of Refresh crontab until the runner is back.
 
 ## Global logs
@@ -251,7 +251,7 @@ Use the [Dispatch job capsules](https://github.com/dandi-compute/dandi-compute-r
 |---|---|---|
 | `keep_task_directories` | For debugging: keep each array task's working directory on the cluster after its capsule succeeds. | `false` |
 
-`keep_task_directories` is not a dry run: the capsules are dispatched for real. Each array task works in `processing/dc-dispatch-<pipeline>-<timestamp>/task-<array job>-<task>/`, which holds the copy of the capsule's `code/` that it downloaded and the marker that claims the capsule. Normally a task deletes that directory once its capsule succeeds, and a task that fails keeps it. Results and logs are written elsewhere and are kept either way. Nothing removes the kept directories on its own. To remove those of finished dispatches at least a day old, run this from a cluster shell:
+`keep_task_directories` is not a dry run: the capsules are dispatched for real. Each array task works in `processing/dc-dispatch-aind-ephys-<timestamp>/task-<array job>-<task>/` (`dc-dispatch-aind-ephys-lupin-` for the `lupin` parameter set, `dc-dispatch-lfp-` for `lfp`), which holds the copy of the capsule's `code/` that it downloaded and the marker that claims the capsule. Normally a task deletes that directory once its capsule succeeds, and a task that fails keeps it. Results and logs are written elsewhere and are kept either way. Nothing removes the kept directories on its own. To remove those of finished dispatches at least a day old, run this from a cluster shell:
 
 ```bash
 dandicompute clean --dispatch --base /orcd/data/dandi/001/dandi-compute
@@ -280,23 +280,25 @@ Use the [Create job capsules](https://github.com/dandi-compute/dandi-compute-run
 
 ## How to create one job capsule (manual)
 
-Use the [Create job capsule](https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/create-job-capsule.yml) workflow dispatch. It creates the job capsule of one asset for one pipeline and parameter set, against the latest pipeline version on the cluster.
+Use the [Create one job capsule](https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/create-job-capsule.yml) workflow dispatch. It creates the job capsule of one asset for one pipeline and parameter set, against the latest pipeline version on the cluster.
 
 | Input | Description | Default |
 |---|---|---|
-| `content_id` | Content ID of the asset on DANDI, a UUID. Required. | |
+| `content_id` | Content ID of the asset on DANDI: the UUID of its blob, which ends the S3 address in the `contentUrl` of the asset's metadata. It is not the asset ID. Required. | |
 | `pipeline` | `aind+ephys` or `lfp`. | `aind+ephys` |
 | `params` | A parameter set the pipeline is configured with: `default`, `dartsort` or `lupin` for `aind+ephys`, `default` for `lfp`. | `default` |
 | `config` | Registered configuration key. Not used by `lfp`. | `default` |
 
-- An asset that already has a capsule for that pipeline, parameter set and config is skipped, whatever its pipeline version. The run then succeeds with a warning, and its summary says why nothing was created.
+- An asset that already has a capsule for that pipeline, made with the same parameter file and config file, is skipped, whatever its pipeline version. The run then succeeds with a warning, and its summary says why nothing was created. A capsule that failed counts too: [archive it](#how-to-archive-jobs-manual) first to get a new one.
+- A name such as `default` stands for the file dandi-compute-core currently assigns to it. Once that changes, the same inputs create another capsule.
+- The asset's blob has to be in the cluster's [mirror](#s3-backup), which is where the capsule reads it from. If it is not there, the run fails and creates nothing.
 - The asset is not checked against the pipeline's list of qualifying assets.
 - The daily limit on new `lfp` capsules does not hold the run back. The capsule still counts towards that limit for the Create job capsules runs of the same day.
-- The run only creates the capsule. The next Dispatch job capsules run submits it, once the pipeline's previous dispatch has finished.
+- The run only creates the capsule. The next Dispatch job capsules run submits it, once the pipeline's previous dispatch has finished (for `lupin`, which is dispatched apart from the rest, the previous `lupin` dispatch).
 
 To try the workflow, use the test asset, `048d1ee9-83b7-491f-8f02-1ca615b1d455`. Its capsule is a real one and is dispatched like any other.
 
-To choose the `aind+ephys` pipeline version, to name the asset by its Dandiset and path, or to submit the job at once, run `dandicompute prepare aind` from a cluster shell with `DANDI_API_KEY` set. `--version` is required. The asset is named by `--id`, or by `--dandiset` and `--dandipath`, and `--submit` submits the job once it is prepared.
+To choose the `aind+ephys` pipeline version, to name the asset by its Dandiset and path, or to submit the job at once, run `dandicompute prepare aind` from a cluster shell with `DANDI_API_KEY` set. `--version` is required, and `--params` and `--config` default to `default`. The asset is named by `--id`, or by `--dandiset` and `--dandipath`, and `--submit` submits the job once it is prepared.
 
 ```bash
 cd /orcd/data/dandi/001/dandi-compute

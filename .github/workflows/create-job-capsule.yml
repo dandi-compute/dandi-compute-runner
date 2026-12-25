@@ -1,4 +1,4 @@
-name: Create job capsule
+name: Create one job capsule
 
 permissions:
   contents: read
@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       content_id:
-        description: "Content ID of the asset on DANDI, a UUID."
+        description: "Content ID of the asset on DANDI: the UUID of its blob, not the asset ID."
         required: true
         type: string
       pipeline:
@@ -16,14 +16,19 @@ on:
         required: true
         default: "aind+ephys"
         type: choice
+        # These options and those of `params` are a copy of dandi-compute-core's pipeline_configs.json.
         options:
           - aind+ephys
           - lfp
       params:
-        description: "A parameter set the pipeline is configured with (`default`, `dartsort` or `lupin` for aind+ephys)."
+        description: "Parameter set. `dartsort` and `lupin` are for aind+ephys only."
         required: false
         default: "default"
-        type: string
+        type: choice
+        options:
+          - default
+          - dartsort
+          - lupin
       config:
         description: "Registered configuration key. Not used by lfp."
         required: false
@@ -43,7 +48,7 @@ env:
 
 jobs:
   CreateJobCapsule:
-    name: Create job capsule
+    name: Create one job capsule
     # Started by hand, so there is no runner check: while the runner is offline the job waits for it
     # ("Waiting for a runner to pick up this job") and runs once it is back.
     runs-on: [self-hosted, mit, engaging, submitter]
@@ -52,7 +57,7 @@ jobs:
     # codebase run is what brings it), a step runs in that shell unrecorded rather than failing.
     defaults:
       run:
-        shell: bash --noprofile --norc -c "test -x /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/record.sh && exec /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/record.sh logs create-job-capsule -- bash --noprofile --norc -eo pipefail $0; echo record.sh not found, running unrecorded >&2; exec bash --noprofile --norc -eo pipefail $0" {0}
+        shell: bash --noprofile --norc -c "test -x /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/record.sh && exec /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/record.sh logs create-one-job-capsule -- bash --noprofile --norc -eo pipefail $0; echo record.sh not found, running unrecorded >&2; exec bash --noprofile --norc -eo pipefail $0" {0}
 
     steps:
       - name: Ensure DANDI CLI is kept up-to-date
@@ -60,7 +65,7 @@ jobs:
         run: pip install -U dandi
 
       # `dandicompute jobs create` cannot name an asset, so this calls the method behind it.
-      - name: Create job capsule
+      - name: Create one job capsule
         working-directory: /orcd/data/dandi/001/dandi-compute
         env:
           CONTENT_ID: ${{ inputs.content_id }}
@@ -75,6 +80,7 @@ jobs:
           import re
           import sys
 
+          from dandi_compute_code.dandiset import resolve_blob_path
           from dandi_compute_code.queue import PipelineQueue
 
           content_id = os.environ["CONTENT_ID"].strip()
@@ -82,8 +88,17 @@ jobs:
               print(f"::error::{content_id!r} is not a content ID, which is a UUID in lowercase.")
               sys.exit(1)
 
-          # The library logs why it skips an asset.
+          # The library logs why it skips an asset. linkml_runtime announces every schema import.
           logging.basicConfig(level=logging.INFO, format="%(message)s")
+          logging.getLogger("linkml_runtime").setLevel(logging.WARNING)
+
+          # A capsule reads its input from the mirror and fails without it. The library only warns.
+          if not resolve_blob_path(content_id=content_id).is_file():
+              print(
+                  f"::error::The cluster's mirror has no blob {content_id}. "
+                  "The ID is wrong, or the blob is not copied yet."
+              )
+              sys.exit(1)
 
           created_count = PipelineQueue.create_job_capsules(
               content_ids=[content_id],
@@ -101,13 +116,9 @@ jobs:
               print("::warning::No job capsule was created. The step's log and the run's summary say why.")
           PYTHON
           {
-            echo "### Create job capsule"
+            echo "### Create one job capsule"
             echo '```'
-            head -c 450000 "$RUNNER_TEMP/create-job-capsule.txt"
-            if [ "$(wc -c < "$RUNNER_TEMP/create-job-capsule.txt")" -gt 450000 ]; then
-              echo
-              echo "... truncated to fit the 1 MB summary limit; the step log has the full output."
-            fi
+            cat "$RUNNER_TEMP/create-job-capsule.txt"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
