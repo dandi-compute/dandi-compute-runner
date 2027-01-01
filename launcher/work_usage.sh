@@ -2,7 +2,8 @@
 #
 # Measure how much space each folder of the shared work directory takes, once a day. Run by the
 # crontab on the login node. The work directory holds the Nextflow work directory of every job
-# capsule (job-{id}/), which is kept after the job has ended, and caches such as Apptainer's.
+# capsule (job-{id}/), which is kept after the job has ended until the monthly Clean work directory
+# workflow, and caches such as Apptainer's.
 #
 # The result is one table, with a row per folder, largest first. Files directly in the work
 # directory are left out. disk.sh puts the newest table into each of its snapshots, from where the
@@ -11,8 +12,8 @@
 # Going through every file takes long and loads the filesystem, so it runs at low priority and not
 # with the disk usage snapshot, which is taken every 30 minutes. A run that takes over
 # DU_TIMEOUT_SECONDS is stopped. Then, or when the directory cannot be read, the earlier table
-# stays and the run fails. Jobs delete files while it runs, which `du` reports as errors. Those do
-# not fail the run.
+# stays and the run fails. Jobs delete files while it runs, and some folders in it cannot be read,
+# which `du` reports as errors. Those do not fail the run, but what is in such a folder is not counted.
 #
 # Run on its own it records itself in the global logs repository (see launcher/record.sh).
 if [ -z "${DANDI_COMPUTE_RECORDED:-}" ]; then
@@ -27,8 +28,14 @@ TABLE=/orcd/data/dandi/001/dandi-compute/dandi-compute-global-logs/untracked/wor
 ERRORS="$TABLE.errors"
 DU_TIMEOUT_SECONDS=21600
 
+# `du` still prints a total for a directory it cannot list, so that is checked first.
+if [ ! -d "$WORK" ] || [ ! -r "$WORK" ] || [ ! -x "$WORK" ]; then
+    echo "$WORK: not a directory this user can read; the earlier table stays" >&2
+    exit 1
+fi
+
 measured_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-usage=$(nice -n 19 ionice -c 3 timeout "$DU_TIMEOUT_SECONDS" \
+usage=$(nice -n 19 ionice -c 3 timeout --kill-after=60 "$DU_TIMEOUT_SECONDS" \
     du --block-size=1 --max-depth=1 "$WORK" 2> "$ERRORS")
 status=$?
 

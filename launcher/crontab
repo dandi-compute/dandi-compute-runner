@@ -38,8 +38,8 @@
 */30 * * * * /bin/bash -l -c '/orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/disk.sh' > /dev/null 2>&1
 
 # Every day at 02:40, measure each folder of the shared work directory for the disk usage snapshots
-# (see launcher/work_usage.sh). It can take hours, so a run still going when the next is due holds
-# the lock, and the next is skipped.
+# (see launcher/work_usage.sh). The run stops itself after 6 hours, and the lock keeps a second one
+# from starting beside it.
 40 2 * * * flock -n /orcd/data/dandi/001/dandi-compute/flocks/work_usage.lock /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/work_usage.sh > /dev/null 2>&1
 
 # Every Sunday at 04:00, clear the Apptainer blobs older than a week and the dandi-cli logs from the
