@@ -21,6 +21,9 @@
 # long they have left. Their list goes into the record beside the output, as blobs-not-in-bucket.tsv.
 # Git stores one copy of it for as long as the record does not change.
 #
+# The size of each folder of the shared work directory goes into the record as well, as
+# work-usage.tsv. work_usage.sh measures it once a day, so the snapshots in between repeat it.
+#
 # Run on its own it records itself; record.sh runs it again, recorded, for the snapshot.
 if [ -z "${DANDI_COMPUTE_RECORDED:-}" ]; then
     exec /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/record.sh disk usage -- "$0"
@@ -33,6 +36,8 @@ QUOTA_REPORT="$HOME/orcd/.quota"
 DU_TIMEOUT_SECONDS=600
 # The sizes of the blobs not in the bucket, read again only once the backup's record changes.
 NOT_IN_BUCKET_CACHE=/orcd/data/dandi/001/dandi-compute/dandi-compute-global-logs/untracked/not-in-bucket-sizes.tsv
+# The size of each folder of the work directory, which work_usage.sh measures once a day.
+WORK_USAGE=/orcd/data/dandi/001/dandi-compute/dandi-compute-global-logs/untracked/work-usage.tsv
 # dandi-compute-core's command, from the shared environment Update codebase installs it in.
 DANDICOMPUTE=/orcd/data/dandi/001/environments/name-dandi+compute_env/bin/dandicompute
 
@@ -53,6 +58,10 @@ else
     else
         printf '%-10s %s\n' "?" "$HOME (du failed or took over ${DU_TIMEOUT_SECONDS}s)"
     fi
+fi
+
+if [ -r "$WORK_USAGE" ] && [ -n "${DANDI_COMPUTE_RECORD_DIRECTORY:-}" ]; then
+    cp "$WORK_USAGE" "$DANDI_COMPUTE_RECORD_DIRECTORY/work-usage.tsv"
 fi
 
 echo
