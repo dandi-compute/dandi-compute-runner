@@ -1,0 +1,156 @@
+name: Create one job capsule
+
+permissions:
+  contents: read
+  actions: read
+
+on:
+  workflow_dispatch:
+    inputs:
+      content_id:
+        description: "Content ID of the asset on DANDI: the UUID of its blob, not the asset ID."
+        required: true
+        type: string
+      pipeline:
+        description: "Pipeline to create the job capsule for."
+        required: true
+        default: "aind+ephys"
+        type: choice
+        # These options and those of `params` are a copy of dandi-compute-core's pipeline_configs.json.
+        options:
+          - aind+ephys
+          - lfp
+      params:
+        description: "Parameter set. `dartsort` and `lupin` are for aind+ephys only."
+        required: false
+        default: "default"
+        type: choice
+        options:
+          - default
+          - dartsort
+          - lupin
+      config:
+        description: "Registered configuration key. Not used by lfp."
+        required: false
+        default: "default"
+        type: string
+
+# GitHub cancels a run that is waiting in a group when another joins it. Only runs for the same
+# capsule share a group, so that starting several runs in a row loses none of them. The others wait
+# for the runner, which takes one job at a time.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.content_id }}-${{ inputs.pipeline }}-${{ inputs.params }}-${{ inputs.config }}
+  cancel-in-progress: false
+
+env:
+  DANDI_API_KEY: ${{ secrets.DANDI_API_KEY }}
+  DANDICOMPUTE_OOP_FAILSAFE_LOG: ${{ vars.DANDICOMPUTE_OOP_FAILSAFE_LOG }}
+
+jobs:
+  CreateJobCapsule:
+    name: Create one job capsule
+    # Started by hand, so there is no runner check: while the runner is offline the job waits for it
+    # ("Waiting for a runner to pick up this job") and runs once it is back.
+    runs-on: [self-hosted, mit, engaging, submitter]
+    # Each step records itself in the global logs repository (see launcher/record.sh), inside
+    # GitHub's own default shell for bash. Until record.sh is on this machine (the first Update
+    # codebase run is what brings it), a step runs in that shell unrecorded rather than failing.
+    defaults:
+      run:
+        shell: bash --noprofile --norc -c "test -x /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/record.sh && exec /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/record.sh logs create-one-job-capsule -- bash --noprofile --norc -eo pipefail $0; echo record.sh not found, running unrecorded >&2; exec bash --noprofile --norc -eo pipefail $0" {0}
+
+    steps:
+      - name: Ensure DANDI CLI is kept up-to-date
+        working-directory: /orcd/data/dandi/001/dandi-compute
+        run: pip install -U dandi
+
+      # `dandicompute jobs create` cannot name an asset, so this calls the method behind it.
+      - name: Create one job capsule
+        working-directory: /orcd/data/dandi/001/dandi-compute
+        env:
+          CONTENT_ID: ${{ inputs.content_id }}
+          PIPELINE: ${{ inputs.pipeline }}
+          PARAMS: ${{ inputs.params || 'default' }}
+          CONFIG: ${{ inputs.config || 'default' }}
+        run: |
+          python - <<'PYTHON' 2>&1 | tee "$RUNNER_TEMP/create-job-capsule.txt"
+          import logging
+          import os
+          import pathlib
+          import re
+          import sys
+
+          from dandi_compute_code.dandiset import resolve_blob_path
+          from dandi_compute_code.queue import PipelineQueue
+
+          content_id = os.environ["CONTENT_ID"].strip()
+          if re.fullmatch(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", content_id) is None:
+              print(f"::error::{content_id!r} is not a content ID, which is a UUID in lowercase.")
+              sys.exit(1)
+
+          # The library logs why it skips an asset. linkml_runtime announces every schema import.
+          logging.basicConfig(level=logging.INFO, format="%(message)s")
+          logging.getLogger("linkml_runtime").setLevel(logging.WARNING)
+
+          # A capsule reads its input from the mirror and fails without it. The library only warns.
+          if not resolve_blob_path(content_id=content_id).is_file():
+              print(
+                  f"::error::The cluster's mirror has no blob {content_id}. "
+                  "The ID is wrong, or the blob is not copied yet."
+              )
+              sys.exit(1)
+
+          created_count = PipelineQueue.create_job_capsules(
+              content_ids=[content_id],
+              only_pipeline=os.environ["PIPELINE"],
+              only_params_key=os.environ["PARAMS"],
+              config_key=os.environ["CONFIG"],
+              limit=1,
+              # A pipeline's daily cap paces automatic creation, so it does not hold back a capsule
+              # asked for by hand. The capsule still counts towards the cap of later automatic runs.
+              max_new_capsules_per_day=1_000_000,
+              base_directory=pathlib.Path("/orcd/data/dandi/001/dandi-compute"),
+          )
+          print(f"Job capsules created: {created_count}")
+          if created_count == 0:
+              print("::warning::No job capsule was created. The step's log and the run's summary say why.")
+          PYTHON
+          {
+            echo "### Create one job capsule"
+            echo '```'
+            cat "$RUNNER_TEMP/create-job-capsule.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Wait before finishing
+        shell: bash
+        run: sleep 120
+
+  NotifyOnFailure:
+    if: ${{ always() && failure() }}  # 'always' for if any 'needs' are cancelled/skipped
+    needs: [CreateJobCapsule]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check 24-hour cooldown
+        id: cooldown
+        uses: ./.github/actions/check-cooldown
+        with:
+          workflow_file: create-job-capsule.yml
+          token: ${{ github.token }}
+
+      - name: Send email notification on failure
+        if: ${{ steps.cooldown.outputs.should_notify == 'true' }}
+        uses: dawidd6/action-send-mail@67ce3558d613188179559c61d3565140cf389968 # v22
+        with:
+          server_address: smtp.gmail.com
+          server_port: 465
+          username: ${{ secrets.MAIL_USERNAME }}
+          password: ${{ secrets.MAIL_PASSWORD }}
+          subject: "DANDI Compute: job capsule creation by hand failed (MIT Engaging dispatch)"
+          to: cody.c.baker.phd@gmail.com  # Add more with comma separation (no spaces)
+          from: DANDI Compute <dandi-compute@users.noreply.github.com>
+          body: |
+            The creation of a job capsule by hand encountered an issue!
+            Please check status at: https://github.com/dandi-compute/dandi-compute-runner/actions/workflows/create-job-capsule.yml
