@@ -3,7 +3,7 @@
 # publish_checksum_mismatches.sh - keep the ledger of checksum mismatches of the S3 backup on the
 # checksum-mismatches branch of the global logs repository.
 #
-# Usage: publish_checksum_mismatches.sh [not-in-bucket|blob-copy-repeats|backup-status|evictions]
+# Usage: publish_checksum_mismatches.sh [not-in-bucket|blob-copy-repeats|backup-status|evictions|job-coverage]
 #
 # With `not-in-bucket`, it publishes instead the record of mirrored blobs no longer in the bucket,
 # which the same job keeps (each is deleted from the mirror 183 days after it was first found
@@ -26,6 +26,10 @@
 # With `evictions`, it publishes what the eviction job (`dandicompute backup evict`) keeps off the mirror to
 # the evictions branch: eviction_plan.tsv, the blobs of the latest plan to evict or never copy, and
 # evicted.tsv, every blob it deleted and when. The plan is rewritten every day.
+#
+# With `job-coverage`, it publishes how many of the qualifying assets each pipeline has processed, one
+# JSON file per pipeline, to the job-coverage branch. launcher/job_coverage.sh makes the files and runs
+# this itself, so that one has no line of its own in the crontab.
 #
 # The dc-Verify-Checksums job (see launcher/backup.sh), and any `dandicompute backup verify-checksums`
 # run by hand, appends to LEDGER every mirrored blob found not to match the bucket and what became
@@ -81,7 +85,13 @@ case "${1:-}" in
         FILE=evicted.tsv
         DESCRIPTION="blob evictions"
         ;;
-    *) echo "Unknown record '$1'; the others besides the default are 'not-in-bucket', 'blob-copy-repeats', 'backup-status' and 'evictions'." >&2; exit 2 ;;
+    job-coverage)
+        SOURCE_DIRECTORY="$LOG_REPOSITORY/untracked/job-coverage"
+        SOURCE_FILES=(aind+ephys.json lfp.json)
+        BRANCH=job-coverage
+        DESCRIPTION="job coverage"
+        ;;
+    *) echo "Unknown record '$1'; the others besides the default are 'not-in-bucket', 'blob-copy-repeats', 'backup-status', 'evictions' and 'job-coverage'." >&2; exit 2 ;;
 esac
 PUBLISHED="$LOG_REPOSITORY/untracked/$BRANCH.published"
 # This script's own worktree of the shared checkout, and its own lock, so it never waits on the
@@ -147,11 +157,11 @@ fi
 cd "$WORKTREE" || exit 1
 
 runner_commit=$(git -C "$RUNNER_REPOSITORY" rev-parse --short HEAD 2> /dev/null || echo unknown)
-if [ "$BRANCH" = backup-status ]; then
-    summary="as of $(grep -m 1 '^Last update:' "$STAGED/README.md" | sed 's/^Last update: //')"
-else
-    summary="$(($(wc -l < "$STAGED/$FILE") - 1)) events"
-fi
+case "$BRANCH" in
+    backup-status) summary="as of $(grep -m 1 '^Last update:' "$STAGED/README.md" | sed 's/^Last update: //')" ;;
+    job-coverage) summary="as of $(grep -h '"generated_at"' "$STAGED"/*.json | cut -d '"' -f 4 | sort | tail -n 1)" ;;
+    *) summary="$(($(wc -l < "$STAGED/$FILE") - 1)) events" ;;
+esac
 mark_published() {
     rm -rf "$PUBLISHED" && cp -r "$STAGED" "$PUBLISHED"
 }
@@ -179,11 +189,10 @@ for attempt in 1 2 3; do
     if git push -q origin "$BRANCH"; then
         mark_published
         echo "Published the $DESCRIPTION, $summary, to $BRANCH:"
-        if [ "$BRANCH" = backup-status ]; then
-            git show --stat --format= HEAD
-        else
-            tail -n +2 "$STAGED/$FILE" | tail -n 20
-        fi
+        case "$BRANCH" in
+            backup-status | job-coverage) git show --stat --format= HEAD ;;
+            *) tail -n +2 "$STAGED/$FILE" | tail -n 20 ;;
+        esac
         exit 0
     fi
     sleep $((attempt * 5))

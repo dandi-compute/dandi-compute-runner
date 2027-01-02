@@ -42,6 +42,11 @@
 # from starting beside it.
 40 2 * * * flock -n /orcd/data/dandi/001/dandi-compute/flocks/work_usage.lock /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/work_usage.sh > /dev/null 2>&1
 
+# Every 4 hours, count how many of the qualifying assets each pipeline has processed, and publish the
+# counts to the job-coverage branch of the global logs, for the Status page (see
+# launcher/job_coverage.sh). It reads public data from this login node for about a minute.
+33 */4 * * * flock -n /orcd/data/dandi/001/dandi-compute/flocks/job_coverage.lock /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/job_coverage.sh > /dev/null 2>&1
+
 # Every Sunday at 04:00, clear the Apptainer blobs older than a week and the dandi-cli logs from the
 # home directory, recorded under logs/ (see launcher/clean_home.sh).
 0 4 * * 0 /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/clean_home.sh > /dev/null 2>&1
