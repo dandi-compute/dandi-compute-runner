@@ -27,9 +27,9 @@
 # the evictions branch: eviction_plan.tsv, the blobs of the latest plan to evict or never copy, and
 # evicted.tsv, every blob it deleted and when. The plan is rewritten every day.
 #
-# With `job-coverage`, it publishes how many of the qualifying assets each pipeline has processed, one
-# JSON file per pipeline, to the job-coverage branch. launcher/job_coverage.sh makes the files and runs
-# this itself, so that one has no line of its own in the crontab.
+# With `job-coverage`, it publishes how many of each pipeline's qualifying assets have a successful job,
+# one JSON file per pipeline, to the job-coverage branch. launcher/job_coverage.sh makes the files and
+# runs this itself, so that one has no line of its own in the crontab.
 #
 # The dc-Verify-Checksums job (see launcher/backup.sh), and any `dandicompute backup verify-checksums`
 # run by hand, appends to LEDGER every mirrored blob found not to match the bucket and what became
@@ -87,7 +87,11 @@ case "${1:-}" in
         ;;
     job-coverage)
         SOURCE_DIRECTORY="$LOG_REPOSITORY/untracked/job-coverage"
-        SOURCE_FILES=(aind+ephys.json lfp.json)
+        # One pipeline without a file yet does not hold back the others.
+        for path in "$SOURCE_DIRECTORY"/*.json; do
+            [ -f "$path" ] && SOURCE_FILES+=("${path##*/}")
+        done
+        [ "${#SOURCE_FILES[@]}" -gt 0 ] || { echo "No job coverage to publish." >&2; exit 0; }
         BRANCH=job-coverage
         DESCRIPTION="job coverage"
         ;;
@@ -159,7 +163,11 @@ cd "$WORKTREE" || exit 1
 runner_commit=$(git -C "$RUNNER_REPOSITORY" rev-parse --short HEAD 2> /dev/null || echo unknown)
 case "$BRANCH" in
     backup-status) summary="as of $(grep -m 1 '^Last update:' "$STAGED/README.md" | sed 's/^Last update: //')" ;;
-    job-coverage) summary="as of $(grep -h '"generated_at"' "$STAGED"/*.json | cut -d '"' -f 4 | sort | tail -n 1)" ;;
+    job-coverage)
+        summary=$(cd "$STAGED" && for path in *.json; do
+            echo "${path%.json} as of $(grep -m 1 '"generated_at"' "$path" | cut -d '"' -f 4 | cut -c 1-16)"
+        done | paste -s -d ';' | sed 's/;/, /g')
+        ;;
     *) summary="$(($(wc -l < "$STAGED/$FILE") - 1)) events" ;;
 esac
 mark_published() {

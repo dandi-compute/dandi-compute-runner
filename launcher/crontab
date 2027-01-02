@@ -42,8 +42,8 @@
 # from starting beside it.
 40 2 * * * flock -n /orcd/data/dandi/001/dandi-compute/flocks/work_usage.lock /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/work_usage.sh > /dev/null 2>&1
 
-# Every 4 hours, count how many of the qualifying assets each pipeline has processed, and publish the
-# counts to the job-coverage branch of the global logs, for the Status page (see
+# Every 4 hours, count how many of each pipeline's qualifying assets have a successful job, and publish
+# the counts to the job-coverage branch of the global logs, for the Status page (see
 # launcher/job_coverage.sh). It reads public data from this login node for about a minute.
 33 */4 * * * flock -n /orcd/data/dandi/001/dandi-compute/flocks/job_coverage.lock /orcd/data/dandi/001/dandi-compute/dandi-compute-runner/launcher/job_coverage.sh > /dev/null 2>&1
 
